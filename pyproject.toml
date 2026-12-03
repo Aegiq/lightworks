@@ -15,7 +15,7 @@ dependencies = [
   "thewalrus==0.20.0",
   "matplotlib>=3.7.1",
   "pandas>=2.0.1",
-  "numpy>=1.24.3",
+  "numpy>=2.0",
   "multimethod>=1.11.2",
   "drawsvg>=2.3.0",
   "CairoSVG>=2.8.0",
