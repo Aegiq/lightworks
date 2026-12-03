@@ -1,0 +1,104 @@
+name: Benchmarks
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# Only keep the latest run for each PR
+concurrency:
+  group: benchmarks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+
+    env:
+      # Number of interleaved base/head run pairs, the best result is used
+      RUNS: 2
+
+    steps:
+      # PR merge commit, i.e. the code as it would be after merging
+      - name: Checkout PR
+        uses: actions/checkout@v5
+        with:
+          path: head
+
+      - name: Checkout base
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ vars.MAIN_PY_VER }}
+
+      - name: Install dependencies
+        run: |
+          (cd base && uv sync)
+          (cd head && uv sync)
+
+      # Alternate between refs so any slow period on the runner affects both
+      - name: Run benchmarks
+        run: |
+          mkdir results
+          for i in $(seq 1 "$RUNS"); do
+            for ref in base head; do
+              echo "::group::$ref run $i"
+              (cd "$ref" && uv run --no-sync pytest benchmark -q \
+                --benchmark-json="$GITHUB_WORKSPACE/results/$ref-$i.json")
+              echo "::endgroup::"
+            done
+          done
+
+      - name: Compare results
+        run: |
+          uv run --no-project python head/.github/workflows/compare_benchmarks.py \
+            --base results/base-*.json \
+            --head results/head-*.json \
+            --base-ref "$BASE_REF@${BASE_SHA::7}" \
+            --head-ref "#$PR_NUMBER@${HEAD_SHA::7}" \
+            --output comparison.md
+          cat comparison.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: |
+            results/
+            comparison.md
+
+      # Updates a single comment on the PR rather than adding one per push.
+      # Skipped for PRs from forks, as the token is read-only there, but the
+      # report is still available in the job summary.
+      - name: Comment on PR
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          marker='<!-- lightworks-benchmark-comparison -->'
+          comment_id=$(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id" \
+            | head -n 1)
+          if [ -n "$comment_id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$comment_id" \
+              -F body=@comparison.md > /dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+              -F body=@comparison.md > /dev/null
+          fi
