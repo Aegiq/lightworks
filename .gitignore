@@ -9,3 +9,4 @@ lightworks.egg-info
 .coverage
 coverage.xml
 report.xml
+.benchmarks/
