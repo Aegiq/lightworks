@@ -100,7 +100,7 @@ class AnnotatedState:
         return self.__s == value.__s
 
     def __hash__(self) -> int:
-        return hash(self.__str__())
+        return hash(tuple(map(tuple, self.__s)))
 
     def __len__(self) -> int:
         return self.n_modes
