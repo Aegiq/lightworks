@@ -50,6 +50,16 @@ class Component(ABC):
         Creates a serializable tuple of details for the current component.
         """
 
+    def apply(self, unitary: NDArray[np.complex128]) -> NDArray[np.complex128]:
+        """
+        Applies the transformation implemented by the component to an existing
+        unitary matrix and returns the result. This is equivalent to
+        multiplying by the matrix from get_unitary, but components will only
+        update the rows of the modes they act on, modifying the provided matrix
+        in place where possible.
+        """
+        return self.get_unitary(unitary.shape[0]) @ unitary
+
     def fields(self) -> list[str]:
         """Returns a list of all field from the component dataclass."""
         return [f.name for f in fields(self)]
@@ -122,6 +132,20 @@ class BeamSplitter(Component):
             unitary[self.mode_2, self.mode_2] = -np.cos(theta)
         return unitary
 
+    def apply(self, unitary: NDArray[np.complex128]) -> NDArray[np.complex128]:
+        self.validate()
+        theta = np.arccos(self._reflectivity**0.5)
+        cos, sin = np.cos(theta), np.sin(theta)
+        row_1 = unitary[self.mode_1].copy()
+        row_2 = unitary[self.mode_2]
+        if self.convention == "Rx":
+            unitary[self.mode_1] = cos * row_1 + 1j * sin * row_2
+            unitary[self.mode_2] = 1j * sin * row_1 + cos * row_2
+        elif self.convention == "H":
+            unitary[self.mode_1] = cos * row_1 + sin * row_2
+            unitary[self.mode_2] = sin * row_1 - cos * row_2
+        return unitary
+
     def serialize(self) -> SERIALIZED_COMPONENT:
         return (
             "BeamSplitter",
@@ -164,6 +188,10 @@ class PhaseShifter(Component):
         unitary[self.mode, self.mode] = np.exp(1j * self._phi)
         return unitary
 
+    def apply(self, unitary: NDArray[np.complex128]) -> NDArray[np.complex128]:
+        unitary[self.mode] *= np.exp(1j * self._phi)
+        return unitary
+
     def serialize(self) -> SERIALIZED_COMPONENT:
         return ("PhaseShifter", {"mode": self.mode, "phi": self._phi})
 
@@ -202,6 +230,21 @@ class Loss(Component):
         unitary[n_modes - 1, self.mode] = (1 - transmission) ** 0.5
         return unitary
 
+    def apply(self, unitary: NDArray[np.complex128]) -> NDArray[np.complex128]:
+        self.validate()
+        transmission = 1 - self._loss
+        # Assumes loss mode to use is last mode in circuit
+        loss_mode = unitary.shape[0] - 1
+        row = unitary[self.mode].copy()
+        loss_row = unitary[loss_mode]
+        unitary[self.mode] = (
+            transmission**0.5 * row + (1 - transmission) ** 0.5 * loss_row
+        )
+        unitary[loss_mode] = (
+            1 - transmission
+        ) ** 0.5 * row + transmission**0.5 * loss_row
+        return unitary
+
     def serialize(self) -> SERIALIZED_COMPONENT:
         return ("Loss", {"mode": self.mode, "loss": self._loss})
 
@@ -216,6 +259,9 @@ class Barrier(Component):
 
     def get_unitary(self, n_modes: int) -> NDArray[np.complex128]:
         return np.identity(n_modes, dtype=complex)
+
+    def apply(self, unitary: NDArray[np.complex128]) -> NDArray[np.complex128]:
+        return unitary
 
     def serialize(self) -> SERIALIZED_COMPONENT:
         return ("Barrier", {"modes": list(self.modes)})
@@ -245,6 +291,11 @@ class ModeSwaps(Component):
 
     def get_unitary(self, n_modes: int) -> NDArray[np.complex128]:
         return permutation_mat_from_swaps_dict(self.swaps, n_modes)
+
+    def apply(self, unitary: NDArray[np.complex128]) -> NDArray[np.complex128]:
+        # Each mode which is swapped takes the row of the mode it replaces
+        unitary[list(self.swaps.values())] = unitary[list(self.swaps.keys())]
+        return unitary
 
     def serialize(self) -> SERIALIZED_COMPONENT:
         return ("ModeSwaps", {"swaps": self.swaps})
@@ -300,13 +351,21 @@ class UnitaryMatrix(Component):
         if not isinstance(self.label, str):
             raise TypeError("Label for unitary should be a string.")
 
-    def get_unitary(self, n_modes: int) -> NDArray[np.complex128]:
+    def sub_unitary(self) -> NDArray[np.complex128]:
+        """
+        Returns the matrix to be implemented across the modes of the component,
+        using the current parameter values and confirming this is unitary when
+        a parameterized unitary is used.
+        """
         if isinstance(self.unitary, ParameterizedUnitary):
             sub_unitary = self.unitary.unitary
             if not check_unitary(sub_unitary):
                 raise ValueError("Provided matrix is not unitary.")
-        else:
-            sub_unitary = self.unitary
+            return sub_unitary
+        return self.unitary
+
+    def get_unitary(self, n_modes: int) -> NDArray[np.complex128]:
+        sub_unitary = self.sub_unitary()
         unitary = np.identity(n_modes, dtype=complex)
         nm = self.unitary.shape[0]
         unitary[self.mode : self.mode + nm, self.mode : self.mode + nm] = (
@@ -314,21 +373,24 @@ class UnitaryMatrix(Component):
         )
         return unitary
 
+    def apply(
+        self,
+        unitary: NDArray[np.complex128],
+        sub_unitary: NDArray[np.complex128] | None = None,
+    ) -> NDArray[np.complex128]:
+        """
+        Applies the component to an existing unitary matrix. The matrix from
+        the sub_unitary method can optionally be provided if it has already
+        been found, to avoid this being evaluated again.
+        """
+        if sub_unitary is None:
+            sub_unitary = self.sub_unitary()
+        modes = slice(self.mode, self.mode + self.unitary.shape[0])
+        unitary[modes] = sub_unitary @ unitary[modes]
+        return unitary
+
     def serialize(self) -> SERIALIZED_COMPONENT:
-        if isinstance(self.unitary, ParameterizedUnitary):
-            unitary = self.unitary.unitary
-            if not check_unitary(unitary):
-                raise ValueError("Provided matrix is not unitary.")
-        else:
-            unitary = self.unitary
-        return (
-            "UnitaryMatrix",
-            {
-                "mode": self.mode,
-                "unitary": unitary.astype(str).tolist(),
-                "label": self.label,
-            },
-        )
+        return serialize_unitary(self.mode, self.sub_unitary(), self.label)
 
 
 @dataclass(slots=True, frozen=True)
@@ -337,6 +399,23 @@ class HeraldData:
 
     input: dict[int, int] = field(default_factory=dict)
     output: dict[int, int] = field(default_factory=dict)
+
+
+def serialize_unitary(
+    mode: int, unitary: NDArray[np.complex128], label: str
+) -> SERIALIZED_COMPONENT:
+    """
+    Creates a serializable tuple of details for a unitary matrix component with
+    the provided values.
+    """
+    return (
+        "UnitaryMatrix",
+        {
+            "mode": mode,
+            "unitary": unitary.astype(str).tolist(),
+            "label": label,
+        },
+    )
 
 
 def is_real(value: Any) -> bool:
