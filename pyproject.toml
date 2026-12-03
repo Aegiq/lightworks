@@ -12,7 +12,7 @@ authors = [
   { name = "Aegiq Ltd." },
 ]
 dependencies = [
-  "thewalrus==0.20.0",
+  "scipy>=1.13.0",
   "matplotlib>=3.7.1",
   "pandas>=2.0.1",
   "numpy>=2.0",
@@ -117,7 +117,7 @@ disallow_untyped_decorators = true
 disallow_untyped_defs = true
 
 [[tool.mypy.overrides]]
-module = "thewalrus.*, drawsvg.*, scipy.*, scipy.*.stats.*"
+module = "drawsvg.*, scipy.*, scipy.*.stats.*"
 ignore_missing_imports = true
 
 ## ruff config

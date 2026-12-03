@@ -16,7 +16,6 @@ from math import comb
 
 import numpy as np
 import pytest
-from thewalrus import perm
 
 from lightworks import (
     Analyzer,
@@ -33,7 +32,6 @@ from lightworks.emulator.backends import (
     PermanentBackend,
     SLOSBackend,
 )
-from lightworks.emulator.backends.permanent import permanents
 from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
 from lightworks.sdk.circuit.photonic_components import Loss, UnitaryMatrix
 
@@ -255,18 +253,6 @@ class TestPermanentMultipleOutputs:
     Specific tests for the permanent backend, checking that the calculation of
     values for many outputs at once matches that for individual outputs.
     """
-
-    @pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6])
-    def test_permanents(self, n):
-        """
-        Checks permanents calculated for a set of matrices are equivalent to
-        those found individually with thewalrus.
-        """
-        rng = np.random.default_rng(n)
-        matrices = rng.random((7, n, n)) + 1j * rng.random((7, n, n))
-        # Matrices are provided with the row of the matrix as the first index
-        calculated = permanents(matrices.transpose(1, 0, 2))
-        assert calculated == pytest.approx([perm(m) for m in matrices])
 
     @pytest.mark.parametrize(
         "input_state",

@@ -17,9 +17,9 @@ from math import factorial, prod
 
 import numpy as np
 from numpy.typing import NDArray
-from thewalrus import perm
 
 from lightworks.__settings import settings
+from lightworks.emulator.utils.permanent import permanent, permanents
 from lightworks.emulator.utils.state import fock_basis
 from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
 from lightworks.sdk.state import State
@@ -33,8 +33,8 @@ BLOCK_SIZE = 2**15
 
 class PermanentBackend(FockBackend):
     """
-    Calculate the permanent for a give unitary matrix and input state. In this
-    case, thewalrus module is used for all permanent calculations.
+    Calculates probability amplitudes for a given unitary matrix and input
+    state from the permanent of a matrix built from these.
     """
 
     @property
@@ -82,7 +82,7 @@ class PermanentBackend(FockBackend):
         factor_m = prod([factorial(i) for i in input_state])
         factor_n = prod([factorial(i) for i in output_state])
         # Calculate permanent for given input/output
-        return perm(partition(unitary, input_state, output_state)) / (
+        return permanent(partition(unitary, input_state, output_state)) / (
             np.sqrt(factor_m * factor_n)
         )
 
@@ -308,50 +308,10 @@ def output_amplitudes(
             len(outs), n_photons
         )
         out_factor = factorials[outs].prod(axis=1)
-        amplitudes[start : start + block] = permanents(
-            columns[rows.T]
-        ) / np.sqrt(in_factor * out_factor)
+        amplitudes[start : start + block] = permanents(columns[rows]) / np.sqrt(
+            in_factor * out_factor
+        )
     return amplitudes
-
-
-def permanents(matrices: NDArray[np.complex128]) -> NDArray[np.complex128]:
-    """
-    Calculates the permanent of a set of matrices using the BBFG formula in
-    Gray code ordering, which only requires a single row to be updated on each
-    step. This is the same method used by thewalrus, but is applied to all
-    matrices at once.
-
-    Args:
-
-        matrices (np.ndarray) : The matrices to find the permanent of. This
-            should have shape (n, N, n) for N matrices of dimension n, such
-            that matrices[i] contains row i from each of the matrices.
-
-    Returns:
-
-        np.ndarray : The permanent of each of the N matrices.
-
-    """
-    n = matrices.shape[0]
-    row_comb = matrices.sum(axis=0)
-    total = row_comb.prod(axis=1)
-    doubled = 2 * matrices
-    gray = 0
-    for i in range(1, 2 ** (n - 1)):
-        # Find which row changes sign on this step and the direction of this
-        new_gray = i ^ (i >> 1)
-        row = (gray ^ new_gray).bit_length() - 1
-        if new_gray > gray:
-            row_comb -= doubled[row]
-        else:
-            row_comb += doubled[row]
-        gray = new_gray
-        # The sign of the product then alternates between each step
-        if i % 2:
-            total -= row_comb.prod(axis=1)
-        else:
-            total += row_comb.prod(axis=1)
-    return total / 2 ** (n - 1)
 
 
 def partition(
