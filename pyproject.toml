@@ -161,6 +161,7 @@ ignore = [
     "docstring-missing-yields",
     "docstring-missing-exception",
     "raw-string-in-exception",
+    "pytest-fixture-autouse",
     "pytest-raises-too-broad",
     "too-many-nested-blocks",
     "magic-value-comparison",

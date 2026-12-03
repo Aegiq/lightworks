@@ -22,10 +22,10 @@ operations, and scales poorly with the number of modes and components.
 """
 
 import itertools
-from typing import Callable
+from collections.abc import Callable
 
-import pytest
 import numpy as np
+import pytest
 
 from lightworks import Parameter, PhotonicCircuit, Unitary, random_unitary
 
@@ -35,7 +35,9 @@ def benchmark_group(benchmark) -> None:
     """Assigns all benchmarks in this module to a common group."""
     benchmark.group = "circuit compilation"
 
+
 CircuitFactory = Callable[[int, int, int], PhotonicCircuit]
+
 
 @pytest.fixture(scope="session")
 def circuit_factory() -> CircuitFactory:
