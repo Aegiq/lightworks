@@ -55,6 +55,7 @@ dev = [
     "pytest",
     "pytest-rerunfailures",
     "pytest-cov",
+    "pytest-benchmark>=5.3.1",
     "ruff>=0.16.0",
     "mypy>=2.1.0",
     "ipykernel",
@@ -64,7 +65,7 @@ dev = [
 readme = { file = "README.md", content-type = "text/markdown" }
 
 [tool.setuptools.packages.find]
-exclude = ["tests*"]
+exclude = ["tests*", "benchmark*"]
 
 [tool.setuptools.package-data]
 lightworks = ["py.typed"]
@@ -75,15 +76,22 @@ version_file = "lightworks/__version.py"
 ## pytest config
 [tool.pytest.ini_options]
 minversion = "6.0"
-addopts = "-ra"
+addopts = "-ra --benchmark-warmup-iterations=10"
 testpaths = [
     "tests",
+]
+# Benchmark modules are only collected when the benchmark directory is
+# explicitly selected, as these are excluded from the test paths above.
+python_files = [
+    "*_test.py",
+    "benchmark_*.py",
 ]
 
 ## pytest coverage config
 [tool.coverage.run]
 omit = [
     "tests/*",
+    "benchmark/*",
     "docs/*",
     "lightworks/qubit/converter/__init__.py"
 ]
@@ -171,6 +179,7 @@ line-ending = "auto"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["PERF", "ANN", "assert", "import-private-name", "private-member-access", "docstring-missing-returns"]
+"benchmark/*" = ["PERF", "ANN", "assert", "import-private-name", "private-member-access", "docstring-missing-returns"]
 "docs/*" = ["ANN", "zip-without-explicit-strict", "missing-copyright-notice", "D", "lambda-assignment", "print"]
 "docs/source/conf.py" = ["implicit-namespace-package"]
 "docs/source/tutorials/qubit.ipynb" = ["module-import-not-at-top-of-file"]
