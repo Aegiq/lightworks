@@ -18,7 +18,6 @@ emulator much easier to work with.
 """
 
 from collections.abc import Iterator
-from copy import copy
 from typing import Any, Union, overload
 
 from lightworks.sdk.utils.exceptions import StateError
@@ -54,7 +53,7 @@ class State:
     @property
     def s(self) -> list[int]:
         """Returns a copy of the contents of the state as a list."""
-        return copy(self.__s)
+        return self.__s.copy()
 
     @s.setter
     def s(self, value: Any) -> None:  # ruff: ignore[unused-method-argument]
@@ -104,16 +103,16 @@ class State:
     def __eq__(self, value: object) -> bool:
         if not isinstance(value, State):
             return False
-        return self.__s == value.s
+        return self.__s == value.__s
 
     def __hash__(self) -> int:
-        return hash(self.__str__())
+        return hash(tuple(self.__s))
 
     def __len__(self) -> int:
-        return self.n_modes
+        return len(self.__s)
 
     def __iter__(self) -> Iterator[int]:
-        yield from self.s
+        return iter(self.__s)
 
     def __setitem__(self, key: Any, value: Any) -> None:
         raise StateError("State object does not support item assignment.")
