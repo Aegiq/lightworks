@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import numpy as np
 import pytest
 
 from lightworks import (
@@ -27,6 +28,8 @@ from lightworks import (
     random_unitary,
 )
 from lightworks.emulator import Backend, Detector, Source
+from lightworks.emulator.backends import PermanentBackend
+from lightworks.emulator.simulation import SamplerRunner
 
 P_BACKEND = Backend("permanent")
 
@@ -35,6 +38,35 @@ class TestSamplerGeneral:
     """
     Unit tests to check non-backend specific functionality of Sampler.
     """
+
+    @pytest.mark.parametrize("n_samples", [1, 20, 5000])
+    def test_sample_ordering(self, n_samples):
+        """
+        Checks that sampled states are counted correctly and are returned in
+        the order that they were first sampled from the distribution.
+        """
+        dist = {
+            State([2, 0, 0]): 0.3,
+            State([1, 1, 0]): 0.05,
+            State([0, 2, 0]): 0.4,
+            State([1, 0, 1]): 0.0,
+            State([0, 1, 1]): 0.25,
+        }
+        sampler = Sampler(Unitary(random_unitary(3)), State([1, 1, 0]), 10)
+        runner = SamplerRunner(
+            sampler._generate_task(),
+            PermanentBackend().full_probability_distribution,
+        )
+        results = runner._gen_samples_from_dist(dist, n_samples, seed=7)
+        # Find expected results by counting each of the samples individually
+        states = list(dist)
+        rng = np.random.default_rng(7)
+        samples = rng.choice(len(states), p=list(dist.values()), size=n_samples)
+        expected = {}
+        for i in samples:
+            expected[states[i]] = expected.get(states[i], 0) + 1
+        assert results == expected
+        assert list(results) == list(expected)
 
     def test_sample_n_states_seed(self):
         """

@@ -130,3 +130,50 @@ class TestDetector:
             second.append(detector._get_output(input_state))
         # Check they are equivalent
         assert first == second
+
+    @pytest.mark.parametrize(
+        "detector",
+        [
+            Detector(),
+            Detector(efficiency=0.5),
+            Detector(p_dark=0.1),
+            Detector(photon_counting=False),
+            Detector(efficiency=0.7, p_dark=0.05),
+            Detector(efficiency=0.7, photon_counting=False),
+            Detector(p_dark=0.05, photon_counting=False),
+            Detector(efficiency=0.4, p_dark=0.2, photon_counting=False),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "state", [[1, 0, 2, 1, 0, 1, 0], [0, 0, 0], [3], [1, 1]]
+    )
+    def test_get_outputs_equivalence(self, detector, state):
+        """
+        Checks that finding the outputs for a number of samples at once
+        produces identical results to finding the output of each sample
+        individually with the same random seed, including the order in which
+        the measured states are returned.
+        """
+        input_state = State(state)
+        n_samples = 500
+        # Find output for each sample
+        individual = {}
+        detector._set_random_seed(11)
+        for _ in range(n_samples):
+            output = detector._get_output(input_state)
+            individual[output] = individual.get(output, 0) + 1
+        # Then reset seed and find for all samples
+        detector._set_random_seed(11)
+        combined = detector._get_outputs(input_state, n_samples)
+        assert combined == individual
+        assert list(combined) == list(individual)
+
+    @pytest.mark.parametrize("n_samples", [1, 7, 1000])
+    def test_get_outputs_total(self, n_samples):
+        """
+        Checks that the number of outputs returned is always equal to the
+        number of samples which were requested.
+        """
+        detector = Detector(efficiency=0.5, p_dark=1e-2)
+        outputs = detector._get_outputs(State([1, 0, 2, 1]), n_samples)
+        assert sum(outputs.values()) == n_samples
