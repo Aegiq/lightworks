@@ -36,7 +36,8 @@ class SimulatorRunner(RunnerABC):
         data (SimulatorTask) : The task which is to be executed.
 
         amplitude_function (Callable) : Function for calculating probability
-            amplitudes between an input and output for a given unitary.
+            amplitudes between an input and each of a list of outputs for a
+            given unitary.
 
         state_generator (Callable) : A function for generating the basis states
             for a given number of modes and photons.
@@ -47,7 +48,8 @@ class SimulatorRunner(RunnerABC):
         self,
         data: SimulatorTask,
         amplitude_function: Callable[
-            [NDArray[np.complex128], list[int], list[int]], complex
+            [NDArray[np.complex128], list[int], list[list[int]]],
+            NDArray[np.complex128],
         ],
         state_generator: Callable[[int, int], list[list[int]]],
     ) -> None:
@@ -98,10 +100,9 @@ class SimulatorRunner(RunnerABC):
         for i, ins in enumerate(self.data.inputs):
             in_state = add_heralds_to_state(ins, in_heralds)
             in_state += [0] * self.data.circuit.loss_modes
-            for j, outs in enumerate(full_outputs):
-                amplitudes[i, j] = self.amplitude_function(
-                    self.data.circuit.U_full, in_state, outs
-                )
+            amplitudes[i] = self.amplitude_function(
+                self.data.circuit.U_full, in_state, full_outputs
+            )
         # Return results and corresponding states as dictionary
         return SimulationResult(
             amplitudes,

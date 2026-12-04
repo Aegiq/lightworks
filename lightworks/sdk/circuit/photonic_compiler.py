@@ -13,14 +13,26 @@
 # limitations under the License.
 
 from copy import copy
-from typing import Any
+from functools import partial
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import NDArray
 
 from lightworks.sdk.utils.exceptions import ModeRangeError
 
-from .photonic_components import Component, Group, HeraldData, Loss
+from .photonic_components import (
+    SERIALIZED_COMPONENT,
+    Component,
+    Group,
+    HeraldData,
+    Loss,
+    UnitaryMatrix,
+    serialize_unitary,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class CompiledPhotonicCircuit:
@@ -41,7 +53,9 @@ class CompiledPhotonicCircuit:
         self._unitary = np.identity(n_modes, dtype=complex)
         self._in_heralds: dict[int, int] = {}
         self._out_heralds: dict[int, int] = {}
-        self._circuit_spec: list[tuple[str, dict[str, Any]] | None] = []
+        self._serialized_spec: list[
+            SERIALIZED_COMPONENT | Callable[[], SERIALIZED_COMPONENT]
+        ] = []
 
     @property
     def n_modes(self) -> int:
@@ -64,6 +78,19 @@ class CompiledPhotonicCircuit:
         return self._unitary
 
     @property
+    def _circuit_spec(self) -> list[SERIALIZED_COMPONENT]:
+        """
+        The serialized form of all components which have been added to the
+        circuit. Any components which had their serialization delayed are
+        converted when this is first requested.
+        """
+        spec = self._serialized_spec
+        for i, s in enumerate(spec):
+            if callable(s):
+                spec[i] = s()
+        return spec  # type: ignore[return-value]
+
+    @property
     def heralds(self) -> HeraldData:
         """Returns details of heralds on the input and output."""
         return HeraldData(
@@ -80,20 +107,34 @@ class CompiledPhotonicCircuit:
         return self.n_modes - len(self.heralds.input)
 
     def add(self, spec: Component) -> None:
-        """Adds elements to the spec."""
+        """
+        Adds elements to the spec. Each component is applied directly to the
+        rows of the unitary it acts on, rather than a matrix being created
+        across all modes for every component.
+        """
         if isinstance(spec, Loss):
             self._loss_modes += 1
-            self._unitary = np.pad(
-                self._unitary, (0, 1), "constant", constant_values=0j
-            )
-            self._unitary[-1, -1] = 1 + 0j
-            self._circuit_spec.append(spec.serialize())
+            # Extend the unitary to include the new loss mode
+            unitary = np.zeros((self.total_modes, self.total_modes), complex)
+            unitary[:-1, :-1] = self._unitary
+            unitary[-1, -1] = 1 + 0j
+            self._unitary = unitary
+            self._serialized_spec.append(spec.serialize())
         if isinstance(spec, Group):
             for s in spec.circuit_spec:
                 self.add(s)
+        elif isinstance(spec, UnitaryMatrix):
+            sub_unitary = spec.sub_unitary()
+            self._unitary = spec.apply(self._unitary, sub_unitary)
+            # Conversion of a matrix to a serialized form is costly and only
+            # needed by a small number of use cases, so the current values are
+            # stored and this is delayed until the circuit spec is requested.
+            self._serialized_spec.append(
+                partial(serialize_unitary, spec.mode, sub_unitary, spec.label)
+            )
         else:
-            self._unitary = spec.get_unitary(self.total_modes) @ self._unitary
-            self._circuit_spec.append(spec.serialize())
+            self._unitary = spec.apply(self._unitary)
+            self._serialized_spec.append(spec.serialize())
 
     def add_herald(
         self, input_mode: int, output_mode: int, in_photon: int, out_photon: int

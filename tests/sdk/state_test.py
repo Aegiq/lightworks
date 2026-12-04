@@ -30,6 +30,21 @@ class TestState:
         assert State([1, 0, 1, 0]) == State([1, 0, 1, 0])
         assert State([1, 0, 1, 0]) != State([0, 1, 1, 0])
 
+    def test_state_hash(self):
+        """
+        Checks that equivalent states have the same hash, so that they can be
+        used interchangeably as dictionary keys.
+        """
+        assert hash(State([1, 0, 2, 0])) == hash(State([1, 0, 2, 0]))
+        results = {State([1, 0, 2, 0]): 1, State([0, 1, 2, 0]): 2}
+        assert results[State([1, 0, 2, 0])] == 1
+        assert results[State([0, 1, 2, 0])] == 2
+        assert State([2, 0, 1, 0]) not in results
+
+    def test_state_iteration(self):
+        """Checks that iterating through a state returns each mode value."""
+        assert list(State([1, 0, 2, 0])) == [1, 0, 2, 0]
+
     def test_state_addition(self):
         """Checks that state addition behaviour is as expected."""
         s = State([1, 2, 3]) + State([0, 4, 5])

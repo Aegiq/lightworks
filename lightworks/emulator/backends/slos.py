@@ -13,7 +13,6 @@
 # limitations under the License.
 
 from math import factorial
-from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -64,20 +63,25 @@ class SLOSBackend(FockBackend):
         if input_state.n_photons == 0:
             return {State([0] * circuit.n_modes): 1.0}
 
-        pdist: dict[State, float] = {}
         # Add extra states for loss modes here when included
         if circuit.loss_modes > 0:
             input_state += State([0] * circuit.loss_modes)
-        full_dist = self.calculate(circuit.U_full, input_state)
-        # Combine results to remote lossy modes
-        for s, p in full_dist.items():
-            if abs(p) ** 2 > settings.sampler_probability_threshold:
-                new_s = State(s[: circuit.n_modes])  # type: ignore[arg-type]
-                if new_s in pdist:
-                    pdist[new_s] += abs(p) ** 2
-                else:
-                    pdist[new_s] = abs(p) ** 2
-        return pdist
+        outputs, amplitudes = output_amplitudes(circuit.U_full, input_state.s)
+        probs = np.abs(amplitudes) ** 2
+        # Remove outputs below the threshold, and the loss modes from the rest
+        keep = probs > settings.sampler_probability_threshold
+        states = outputs[keep, : circuit.n_modes].tolist()
+        probs = probs[keep]
+        if not circuit.loss_modes:
+            return {State(s): p for s, p in zip(states, probs, strict=True)}
+        # Combine results to remove lossy modes
+        pdist: dict[tuple[int, ...], float] = {}
+        for s, p in zip(map(tuple, states), probs, strict=True):
+            if s in pdist:
+                pdist[s] += p
+            else:
+                pdist[s] = p
+        return {State(list(s)): p for s, p in pdist.items()}
 
     def calculate(
         self, unitary: NDArray[np.complex128], input_state: State
@@ -86,53 +90,104 @@ class SLOSBackend(FockBackend):
         Performs calculation of full probability distribution given a unitary
         matrix and input state.
         """
-        p = [m for m, n in enumerate(input_state) for _ in range(n)]
-        n_modes = unitary.shape[0]
-        # Normalise initial input probability
-        m = 1 / np.sqrt(vector_factorial(input_state.s))
-        input_ = {tuple(n_modes * [0]): m}  # N-mode vacuum state
-
-        # Successively apply the matrices A_k
-        for i in p:  # Each matrix is indexed by the components of p
-            output: dict[tuple[int, ...], complex] = {}
-            for j in range(n_modes):  # Sum over i
-                step = a_i_dagger(
-                    input_, j, unitary[j, i]
-                )  # Apply ladder operator
-                output = add_dicts(output, step)  # Add it to the total
-            input_ = output
-
-        return input_
+        outputs, amplitudes = output_amplitudes(unitary, input_state.s)
+        return dict(zip(map(tuple, outputs.tolist()), amplitudes, strict=True))
 
 
-def a_i_dagger(
-    dist: dict[tuple[int, ...], complex], mode: int, multiplier: complex
-) -> dict[tuple[int, ...], complex]:
+def output_amplitudes(
+    unitary: NDArray[np.complex128], input_state: list[int]
+) -> tuple[NDArray[np.intp], NDArray[np.complex128]]:
     """
-    Ladder operator for the ith mode applied to the state v, where v is a
-    dictionary
+    Calculates the amplitudes of all possible outputs for an input state on the
+    provided unitary with the SLOS method. The photons from the input are added
+    one at a time, with all states of k photons found from those of k - 1.
+
+    Args:
+
+        unitary (np.ndarray) : The unitary matrix of the system.
+
+        input_state (list) : The number of photons input into each mode.
+
+    Returns:
+
+        tuple : An array of the output states, containing the photon number in
+            each mode for one state per row, and an array with the amplitude of
+            each of these states.
+
     """
-    updated_dist = {}  # Create a new dictionary to store updated values
+    photons = [m for m, n in enumerate(input_state) for _ in range(n)]
+    n_modes = unitary.shape[0]
+    modes = np.arange(n_modes)
+    # Start from the vacuum state, including normalisation of the input
+    amplitudes = np.array(
+        [1 / np.sqrt(vector_factorial(input_state))], dtype=complex
+    )
+    # States are stored as the mode of each of their photons in ascending order
+    # and are kept sorted by these modes. Alongside this, each photon has the
+    # number of photons in its mode (which is 0 for all but the first photon of
+    # a mode) and the position of the state which is found when it is removed.
+    # All of these arrays have a row per photon and a column per state.
+    states = np.zeros((0, 1), dtype=np.intp)
+    counts = np.zeros((0, 1))
+    sources = np.zeros((0, 1), dtype=np.intp)
+    # As states are sorted, all of those in which every photon is in mode m or
+    # above are found from position starts[m] onwards.
+    starts = prev_starts = np.zeros(n_modes, dtype=np.intp)
 
-    for key, value in dist.items():
-        key = list(key)  # type: ignore[assignment] # ruff: ignore[redefined-loop-name]
-        key[mode] += 1  # type: ignore[index]
-        # Update the new dictionary with modified key, value + normalisation
-        updated_dist[tuple(key)] = key[mode] ** 0.5 * value * multiplier
+    for k, i in enumerate(photons, start=1):
+        # Each new state is an existing state (its parent) with a photon added
+        # to a mode which is not above any of those already occupied. The new
+        # states are created in blocks by the mode of the added photon.
+        block_sizes = states.shape[1] - starts
+        new_starts = np.cumsum(block_sizes) - block_sizes
+        n_states = int(block_sizes.sum())
+        added = np.repeat(modes, block_sizes)
+        parents = np.arange(n_states) - np.repeat(
+            new_starts - starts, block_sizes
+        )
+        new_states = np.empty((k, n_states), dtype=np.intp)
+        new_states[0] = added
+        new_states[1:] = states[:, parents]
+        # Removing the added photon returns the parent. Removing any other
+        # photon is the same as removing it from the parent and then adding the
+        # new photon, where this differs in position from the state found for
+        # the parent by a fixed amount for each block.
+        new_sources = np.empty((k, n_states), dtype=np.intp)
+        new_sources[0] = parents
+        new_sources[1:] = sources[:, parents] + np.repeat(
+            starts - prev_starts, block_sizes
+        )
+        # When a photon is added to an occupied mode, it becomes the first
+        # photon of this mode and so takes on the count.
+        new_counts = np.empty((k, n_states))
+        new_counts[0] = 1
+        new_counts[1:] = counts[:, parents]
+        if k > 1:
+            occupied = new_states[1] == added
+            new_counts[0, occupied] += new_counts[1, occupied]
+            new_counts[1, occupied] = 0
+        # Apply creation operators for the input photon, the amplitude of a
+        # state is the sum over each mode j it has photons in of
+        # sqrt(n_j) * U[j, i] * amplitude of state with a photon removed from j
+        weights = np.sqrt(new_counts)
+        column = unitary[:, i]
+        new_amplitudes = np.zeros(n_states, dtype=complex)
+        for weight, source, mode in zip(
+            weights, new_sources, new_states, strict=True
+        ):
+            new_amplitudes += weight * amplitudes[source] * column[mode]
 
-    return updated_dist
+        prev_starts, starts = starts, new_starts
+        states, counts, sources = new_states, new_counts, new_sources
+        amplitudes = new_amplitudes
+
+    # Convert from the mode of each photon into the photon number of each mode
+    n_states = states.shape[1]
+    index = states + n_modes * np.arange(n_states)
+    outputs = np.bincount(index.ravel(), minlength=n_states * n_modes)
+    return outputs.reshape(n_states, n_modes), amplitudes
 
 
 def vector_factorial(vector: list[int]) -> int:
     """Calculates the product of factorials of the elements of the vector v"""
     return int(np.prod([factorial(i) for i in vector]))
-
-
-def add_dicts(dict1: dict[Any, Any], dict2: dict[Any, Any]) -> dict[Any, Any]:
-    """Function for combining two dictionaries together"""
-    for key, value in dict2.items():
-        if key in dict1:
-            dict1[key] += value
-        else:
-            dict1[key] = value
-    return dict1

@@ -17,10 +17,17 @@ Class to simulate detector response when sampling, including detector
 efficiency, dark counts and non-photon number resolving detectors.
 """
 
+from collections import Counter
 from numbers import Number
 from random import random, seed
 
+import numpy as np
+
 from lightworks.sdk.state import State
+
+# Sets the approximate number of random values which are generated at once when
+# finding the detector response for a number of samples.
+BLOCK_SIZE = 2**18
 
 
 class Detector:
@@ -133,6 +140,67 @@ class Detector:
             output = [1 if count >= 1 else 0 for count in output]
 
         return State(output)
+
+    def _get_outputs(self, in_state: State, n_samples: int) -> dict[State, int]:
+        """
+        Sample a number of output states from the provided input. This is
+        equivalent to repeated use of _get_output, with random values used in
+        the same order, but the detector response is found for all samples at
+        once.
+
+        Args:
+
+            in_state (State) : The input state to the detection module.
+
+            n_samples (int) : The number of times the input is to be measured.
+
+        Returns:
+
+            dict : The measured output states and the number of times each of
+                these occurred, in the order they were first measured.
+
+        """
+        # If detectors are perfect then just return input
+        if self.efficiency == 1 and self.p_dark == 0 and self.photon_counting:
+            return {in_state: n_samples}
+        state = in_state.s
+        n_modes = len(state)
+        # Find the mode of each photon which could be lost, and the number of
+        # random values needed per sample for this and dark counts
+        photon_modes = (
+            [mode for mode, n in enumerate(state) for _ in range(n)]
+            if self.efficiency < 1
+            else []
+        )
+        n_photons = len(photon_modes)
+        n_values = n_photons + (n_modes if self.p_dark > 0 else 0)
+        # Without any random values all samples produce the same output
+        if not n_values:
+            return {self._get_output(in_state): n_samples}
+        # Used to convert lost photons into the change in each mode
+        photon_map = np.zeros((n_photons, n_modes), dtype=int)
+        photon_map[range(n_photons), photon_modes] = 1
+
+        counts: Counter[tuple[int, ...]] = Counter()
+        # Samples are processed in blocks to limit the size of arrays created
+        block = max(BLOCK_SIZE // n_values, 1)
+        for start in range(0, n_samples, block):
+            n = min(block, n_samples - start)
+            values = np.array([random() for _ in range(n * n_values)])
+            values = values.reshape(n, n_values)
+            output = np.tile(state, (n, 1))
+            # Account for efficiency
+            if n_photons:
+                output -= (values[:, :n_photons] > self.efficiency) @ photon_map
+            # Then include dark counts
+            if self.p_dark > 0:
+                output += values[:, n_photons:] < self.p_dark
+            # Also account for non-photon counting detectors
+            if not self.photon_counting:
+                output = np.minimum(output, 1)
+            counts.update(map(tuple, output.tolist()))
+
+        return {State(list(s)): c for s, c in counts.items()}
 
     def _set_random_seed(self, r_seed: float | None) -> None:
         """
