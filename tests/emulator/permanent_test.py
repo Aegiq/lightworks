@@ -15,16 +15,17 @@
 from itertools import permutations
 from math import factorial
 
+import numba
 import numpy as np
 import pytest
 
-from lightworks import random_permutation, random_unitary
+from lightworks import random_permutation, random_unitary, settings
 from lightworks.emulator.utils import permanent as permanent_module
 from lightworks.emulator.utils.permanent import permanent, permanents
 
 # Matrix sizes to test, these include values either side of the default
 # number of rows for which all sign combinations are evaluated at once.
-SIZES = [1, 2, 3, 4, 7, 10, 13, 14, 15]
+SIZES = [1, 2, 3, 4, 7, 8, 10, 13, 14, 15]
 
 
 def random_matrix(n, seed, count=None):
@@ -167,15 +168,29 @@ class TestPermanent:
         assert permanent(matrix) == pytest.approx(expected)
 
     @pytest.mark.parametrize("n", [5, 7, 9, 12])
-    @pytest.mark.parametrize("block_rows", [2, 4, 5])
-    def test_block_rows(self, n, block_rows, monkeypatch):
+    @pytest.mark.parametrize("combination_rows", [0, 1, 3, 4, 20])
+    def test_combination_rows(self, n, combination_rows, monkeypatch):
         """
         Checks permanent is independent of the number of rows for which all
         sign combinations are evaluated at once.
         """
         matrix = random_matrix(n, 10)
+        expected = laplace_permanent(matrix)
+        monkeypatch.setattr(
+            permanent_module, "COMBINATION_ROWS", combination_rows
+        )
+        assert permanent(matrix) == pytest.approx(expected)
+
+    @pytest.mark.parametrize("n", [8, 12, 15])
+    @pytest.mark.parametrize("chunks", [1, 2, 8, 10**6])
+    def test_chunks(self, n, chunks, monkeypatch):
+        """
+        Checks permanent is independent of the number of parts the calculation
+        is divided into.
+        """
+        matrix = random_matrix(n, 18)
         expected = permanent(matrix)
-        monkeypatch.setattr(permanent_module, "BLOCK_ROWS", block_rows)
+        monkeypatch.setattr(permanent_module, "CHUNKS", chunks)
         assert permanent(matrix) == pytest.approx(expected)
 
     @pytest.mark.parametrize("n", [2, 3, 5, 14])
@@ -241,16 +256,18 @@ class TestPermanents:
             [permanent(m) for m in matrices]
         )
 
-    @pytest.mark.parametrize("n", [2, 4, 6, 9])
-    @pytest.mark.parametrize("min_matrices", [0, 10**6])
-    def test_method_equivalence(self, n, min_matrices, monkeypatch):
+    @pytest.mark.parametrize("n", [1, 2, 4, 6, 9, 11])
+    @pytest.mark.parametrize("max_block_dimension", [0, 20])
+    def test_method_equivalence(self, n, max_block_dimension, monkeypatch):
         """
         Checks permanents are equivalent when matrices are forced to either be
-        processed together or individually.
+        processed in blocks or individually.
         """
         matrices = random_matrix(n, 13, 40)
         expected = [laplace_permanent(m) for m in matrices]
-        monkeypatch.setattr(permanent_module, "MIN_MATRICES", min_matrices)
+        monkeypatch.setattr(
+            permanent_module, "MAX_BLOCK_DIMENSION", max_block_dimension
+        )
         assert permanents(matrices) == pytest.approx(expected)
 
     @pytest.mark.parametrize("n", [1, 2, 3, 5])
@@ -327,3 +344,104 @@ class TestPermanents:
         """
         with pytest.raises(ValueError, match="square"):
             permanents(np.ones(shape, dtype=complex))
+
+
+class TestThreads:
+    """
+    Unit tests for the use of multiple threads in permanent calculations,
+    which is controlled by the max_threads setting.
+    """
+
+    @pytest.fixture(autouse=True)
+    def force_parallel(self, monkeypatch):
+        """
+        Lowers the size of calculation for which threads are used, so this
+        applies to all of the calculations in these tests.
+        """
+        monkeypatch.setattr(permanent_module, "PARALLEL_TERMS", 0)
+
+    @pytest.mark.parametrize("n", [4, 9, 14])
+    def test_permanent_independent_of_threads(self, n, monkeypatch):
+        """
+        Checks permanent is identical for any number of threads.
+        """
+        matrix = random_matrix(n, 20)
+        results = []
+        for max_threads in [1, 2, None]:
+            monkeypatch.setattr(settings, "max_threads", max_threads)
+            results.append(permanent(matrix))
+        assert results[0] == results[1] == results[2]
+
+    @pytest.mark.parametrize("n", [1, 3, 6, 10])
+    def test_permanents_independent_of_threads(self, n, monkeypatch):
+        """
+        Checks permanents are identical for any number of threads, for both
+        matrices processed in blocks and individually.
+        """
+        matrices = random_matrix(n, 21, 150)
+        results = []
+        for max_threads in [1, 2, None]:
+            monkeypatch.setattr(settings, "max_threads", max_threads)
+            results.append(permanents(matrices))
+        assert (results[0] == results[1]).all()
+        assert (results[0] == results[2]).all()
+
+    @pytest.mark.parametrize("max_threads", [1, 2, None])
+    def test_permanent_value(self, max_threads, monkeypatch):
+        """
+        Checks permanent is correct when calculated with threads.
+        """
+        monkeypatch.setattr(settings, "max_threads", max_threads)
+        matrix = random_matrix(13, 22)
+        assert permanent(matrix) == pytest.approx(laplace_permanent(matrix))
+
+    @pytest.mark.parametrize("max_threads", [1, 2, None])
+    def test_permanents_value(self, max_threads, monkeypatch):
+        """
+        Checks permanents are correct when calculated with threads.
+        """
+        monkeypatch.setattr(settings, "max_threads", max_threads)
+        matrices = random_matrix(5, 23, 100)
+        assert permanents(matrices) == pytest.approx(
+            [reference_permanent(m) for m in matrices]
+        )
+
+    @pytest.mark.parametrize("max_threads", [1, 2, None])
+    def test_thread_count(self, max_threads, monkeypatch):
+        """
+        Checks the number of threads used matches the max_threads setting, up
+        to the number which is available.
+        """
+        monkeypatch.setattr(settings, "max_threads", max_threads)
+        available = numba.config.NUMBA_NUM_THREADS
+        expected = available if max_threads is None else max_threads
+        assert permanent_module._n_threads(1) == min(expected, available)
+
+    def test_thread_count_large(self, monkeypatch):
+        """
+        Checks the number of threads is limited to the number available when
+        max_threads is set to a larger value.
+        """
+        monkeypatch.setattr(settings, "max_threads", 10**6)
+        available = numba.config.NUMBA_NUM_THREADS
+        assert permanent_module._n_threads(1) == available
+
+    def test_threads_restored(self, monkeypatch):
+        """
+        Checks the number of threads used by numba is not changed by a
+        calculation.
+        """
+        monkeypatch.setattr(settings, "max_threads", 2)
+        initial = numba.get_num_threads()
+        permanent(random_matrix(12, 24))
+        permanents(random_matrix(5, 24, 100))
+        assert numba.get_num_threads() == initial
+
+    def test_small_calculation_single_thread(self, monkeypatch):
+        """
+        Checks a single thread is used for small calculations, even when more
+        are allowed.
+        """
+        monkeypatch.setattr(permanent_module, "PARALLEL_TERMS", 100)
+        monkeypatch.setattr(settings, "max_threads", None)
+        assert permanent_module._n_threads(99) == 1
