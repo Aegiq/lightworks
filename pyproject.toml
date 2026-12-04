@@ -77,7 +77,7 @@ version_file = "lightworks/__version.py"
 ## pytest config
 [tool.pytest.ini_options]
 minversion = "6.0"
-addopts = "-ra --benchmark-warmup-iterations=10"
+addopts = "-ra --benchmark-warmup=on --benchmark-warmup-iterations=10"
 testpaths = [
     "tests",
 ]
