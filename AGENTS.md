@@ -2,17 +2,23 @@
 
 This file is intended to provide guidance to coding agents on the architecture of this repository and the tools used for development.
 
-Lightworks is Aegiq's Python SDK for building linear optic (photonic) quantum circuits, with a local emulator for boson sampling and qubit simulation, including noise from photon sources, detectors and circuit imperfections. It supports Python 3.11–3.15.
+Lightworks is Aegiq's Python SDK for building linear optic (photonic) quantum circuits, with a local emulator for boson sampling and qubit simulation, including noise from photon sources, detectors and circuit imperfections.
 
 ## Architecture
 
 The public API is re-exported from [lightworks/__init__.py](lightworks/__init__.py). Code is split into `sdk` (core objects), `emulator` (local execution), `qubit` (gates and the Qiskit converter), `interferometers` (decomposing circuits onto a Reck mesh, with error models), and `tomography`. There is a dedicated directory for each. The optional plugins `lightworks_remote` and `lightworks_fermionic` are imported as `lightworks.remote` / `lightworks.fermionic` when installed.
 
-Work is described as a set of tasks (`Sampler`, `Simulator` and `Analyzer`, in `lightworks/sdk/tasks/`), each built from a `PhotonicCircuit` and its inputs. Optionally multiple tasks are combined into a `batch`. When a task is run, its circuit is compiled into a numerical unitary, and the task and compiled circuit are passed to a backend for emulation. The backends (in `lightworks/emulator/backends/`) calculate the output probabilities, apply any source, detector, heralding and post-selection effects, and return a result object.
+Work is described as a set of tasks (`Sampler`, `Simulator` and `Analyzer`, in `lightworks/sdk/tasks/`), each built from a `PhotonicCircuit` and its inputs. Optionally, multiple tasks can be combined into a `Batch`. When a task is run, its circuit is compiled into a numerical unitary, and the task and compiled circuit are passed to a backend for emulation. The backends (in `lightworks/emulator/backends/`) calculate the output probabilities, apply any source, detector, heralding and post-selection effects, and return a result object.
 
 ## Environment setup
 
 The project is managed with `uv`; CI installs with `uv sync` (add `--extra qiskit` for the full test suite).
+
+## Development
+
+Run focused tests while developing. For Python changes, run the full test suite, Ruff and mypy before handing off. Run benchmarks for performance-sensitive changes and build the docs for documentation changes. Report any checks you could not run.
+
+The majority of project information can be found in `pyproject.toml`. Use this as the single source of truth for project information such as Python support.
 
 ## Testing
 
@@ -20,15 +26,15 @@ Code testing is performed using `pytest`. The full test suite can be run with:
 ```bash
 uv run pytest
 ```
-Existing tests should only be modified if changes are made to the API.
+Add regression tests for bug fixes and tests for new behaviour. Do not weaken assertions, skip tests, or change expected results merely to make a change pass. Update expectations only when the intended behaviour changes, and explain why.
 
-New features should be sufficiently tested. Coverage can be monitored with:
+Coverage can be monitored with:
 ```bash
 uv run pytest --cov
 ```
-100% coverage does not guarantee that a unit of the code is completely tested.
+Full coverage does not guarantee that a unit of the code is completely tested.
 
-A set of benchmarks is also provided to monitor the performance of different aspects of the package. These should be run after any changes to performance sensitive code:
+A set of benchmarks is also provided to monitor the performance of different aspects of the package. These should be run after any changes to performance-sensitive code:
 ```bash
 uv run pytest benchmark
 ```
