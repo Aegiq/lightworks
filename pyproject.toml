@@ -100,7 +100,8 @@ omit = [
 [tool.coverage.report]
 exclude_also = [
     "if TYPE_CHECKING:",
-    "def __repr__"
+    "def __repr__",
+    "@_jit\\(", # Exclude numba functions as they cannot be properly tracked
 ]
 
 ## mypy config
