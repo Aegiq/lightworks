@@ -12,24 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import gc
-from collections.abc import Generator
-from contextlib import contextmanager
-from itertools import chain
-
 import numpy as np
 from numpy.typing import NDArray
 
 from lightworks.__settings import settings
 from lightworks.emulator.utils import slos
+from lightworks.emulator.utils.distribution import ArrayDistribution
 from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
 from lightworks.sdk.state import State
 
 from .fock_backend import FockBackend
-
-# The number of states converted into lists at a time when creating a
-# probability distribution.
-CONVERSION_CHUNK = 2**14
 
 
 class SLOSBackend(FockBackend):
@@ -70,7 +62,19 @@ class SLOSBackend(FockBackend):
         # Return empty distribution when 0 photons in input
         if input_state.n_photons == 0:
             return {State([0] * circuit.n_modes): 1.0}
+        return self._probability_arrays(circuit, input_state).to_dict()
 
+    def _probability_arrays(
+        self, circuit: CompiledPhotonicCircuit, input_state: State
+    ) -> ArrayDistribution:
+        """
+        Finds the output probability distribution for the provided circuit and
+        input state, stored as arrays.
+        """
+        if input_state.n_photons == 0:
+            return ArrayDistribution(
+                np.zeros((1, circuit.n_modes), dtype=np.uint8), np.ones(1)
+            )
         # Add extra states for loss modes here when included
         if circuit.loss_modes > 0:
             input_state += State([0] * circuit.loss_modes)
@@ -84,13 +88,7 @@ class SLOSBackend(FockBackend):
             circuit.n_modes,
             settings.sampler_probability_threshold,
         )
-        # States are converted in chunks to limit the memory required
-        rows = chain.from_iterable(
-            states[i : i + CONVERSION_CHUNK].astype(np.int64).tolist()
-            for i in range(0, len(states), CONVERSION_CHUNK)
-        )
-        with _gc_paused():
-            return dict(zip(map(State, rows), probs, strict=True))
+        return ArrayDistribution(states, probs)
 
     def calculate(
         self, unitary: NDArray[np.complex128], input_state: State
@@ -127,18 +125,3 @@ def output_amplitudes(
     amplitudes = slos.output_amplitudes(unitary, input_state)
     outputs = slos.fock_states(len(input_state), sum(input_state))
     return outputs.astype(np.intp, copy=False), amplitudes
-
-
-@contextmanager
-def _gc_paused() -> Generator[None]:
-    """
-    Pauses garbage collection, which would otherwise repeatedly scan the large
-    number of objects created for a distribution, restoring it once complete.
-    """
-    enabled = gc.isenabled()
-    gc.disable()
-    try:
-        yield
-    finally:
-        if enabled:
-            gc.enable()
