@@ -74,13 +74,13 @@ def pdist_calc(
             np.concatenate([p for _, p in sub_dists]),
         )
     # Calculate zero photon state probability afterwards, replacing any
-    # existing value
+    # existing value with the probability not assigned to other states
     total_prob = sequential_sum(pdist.probabilities)
     if total_prob < 1 and circuit.loss_modes > 0:
         states, probs = pdist.states, pdist.probabilities.copy()
         zero = np.flatnonzero(~states.any(axis=1))
         if len(zero):
-            probs[zero[0]] = 1 - total_prob
+            probs[zero[0]] = 1 - sequential_sum(np.delete(probs, zero[0]))
         else:
             states = np.concatenate(
                 [states, np.zeros((1, circuit.n_modes), dtype=states.dtype)]
