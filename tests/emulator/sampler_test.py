@@ -30,6 +30,7 @@ from lightworks import (
 from lightworks.emulator import Backend, Detector, Source
 from lightworks.emulator.backends import PermanentBackend
 from lightworks.emulator.simulation import SamplerRunner
+from lightworks.sdk.results import ProbabilityDistribution
 
 P_BACKEND = Backend("permanent")
 
@@ -747,3 +748,209 @@ class TestSamplerCalculationBackends:
         # Add loss and resample
         loss.set(1)
         backend.run(sampler)
+
+
+def reference_output_samples(sampler, post_select, n_samples, seed):
+    """
+    Finds the samples expected in output sampling mode, by applying
+    the detector, heralding and post-selection to each state of the probability
+    distribution in turn and then sampling from the result.
+    """
+    heralds = sampler.circuit.heralds.output
+    counting = sampler.detector is None or sampler.detector.photon_counting
+    min_detection = sampler.min_detection or 0
+    dist = {}
+    for s, p in sampler.probability_distribution.items():
+        state = list(s) if counting else [min(n, 1) for n in s]
+        if any(state[m] != n for m, n in heralds.items()):
+            continue
+        reduced = State([n for i, n in enumerate(state) if i not in heralds])
+        if reduced.n_photons >= min_detection and post_select(reduced):
+            dist[reduced] = dist.get(reduced, 0) + p
+    states = list(dist)
+    probs = np.array(list(dist.values()))
+    probs /= sum(probs)
+    samples = np.random.default_rng(seed).choice(
+        len(states), p=probs, size=n_samples
+    )
+    expected = {}
+    for i in samples:
+        expected[states[i]] = expected.get(states[i], 0) + 1
+    return expected
+
+
+class TestSamplerDistributionProcessing:
+    """
+    Unit tests to check the processing of probability distributions by the
+    Sampler, which uses arrays of states.
+    """
+
+    @pytest.mark.parametrize("backend", ["permanent", "slos"])
+    def test_probability_distribution_matches_backend(self, backend):
+        """
+        Checks the probability distribution of a Sampler is the same as that
+        from the backend, including the order of states.
+        """
+        circuit = Unitary(random_unitary(5, seed=3))
+        sampler = Sampler(circuit, State([1, 1, 0, 1, 0]), 100)
+        emulator_backend = Backend(backend)
+        emulator_backend.run(sampler)
+        expected = emulator_backend._backend.full_probability_distribution(
+            circuit._build(), State([1, 1, 0, 1, 0])
+        )
+        dist = sampler.probability_distribution
+        assert isinstance(dist, ProbabilityDistribution)
+        assert list(dist.items()) == list(expected.items())
+
+    def test_probability_distribution_reused(self):
+        """
+        Checks the same probability distribution is returned on repeated
+        access.
+        """
+        sampler = Sampler(Unitary(random_unitary(4)), State([1, 0, 1, 0]), 100)
+        Backend("slos").run(sampler)
+        assert sampler.probability_distribution is (
+            sampler.probability_distribution
+        )
+
+    def test_probability_distribution_from_cache(self):
+        """
+        Checks the probability distribution is the same when the cached
+        results of a backend are used.
+        """
+        backend = Backend("slos")
+        circuit = Unitary(random_unitary(4))
+        sampler = Sampler(circuit, State([1, 0, 1, 0]), 100)
+        backend.run(sampler)
+        p1 = sampler.probability_distribution
+        sampler2 = Sampler(circuit, State([1, 0, 1, 0]), 100)
+        backend.run(sampler2)
+        p2 = sampler2.probability_distribution
+        assert p1 is not p2
+        assert list(p1.items()) == list(p2.items())
+
+    def test_probability_distribution_lossy_source(self):
+        """
+        Checks the combined distribution from an imperfect source in a lossy
+        circuit has the vacuum state probability set so that it is
+        normalised.
+        """
+        circuit = Unitary(random_unitary(4, seed=2))
+        for i in range(4):
+            circuit.loss(i, 0.2)
+        sampler = Sampler(
+            circuit,
+            State([1, 1, 1, 0]),
+            100,
+            source=Source(brightness=0.8),
+        )
+        Backend("slos").run(sampler)
+        dist = sampler.probability_distribution
+        assert sum(dist.values()) == pytest.approx(1)
+        assert len(set(dist)) == len(dist)
+        assert State([0, 0, 0, 0]) in dist
+
+    @pytest.mark.parametrize(
+        ("heralds", "counting", "min_detection"),
+        [
+            ({}, True, None),
+            ({}, False, None),
+            ({4: 1, 5: 0}, True, None),
+            ({4: 1, 5: 0}, False, None),
+            ({4: 0}, True, 2),
+            ({4: 0}, False, 1),
+        ],
+    )
+    @pytest.mark.parametrize("loss", [False, True])
+    def test_output_samples_match_reference(
+        self, heralds, counting, min_detection, loss
+    ):
+        """
+        Checks the samples produced in output mode match those found by
+        processing each state of the distribution individually, when using
+        heralds, threshold detectors and minimum detection numbers.
+        """
+        circuit = Unitary(random_unitary(6, seed=4))
+        if loss:
+            for i in range(6):
+                circuit.loss(i, 0.1)
+        for mode, n in heralds.items():
+            circuit.herald(mode, n)
+        n_in = 6 - len(heralds)
+        state = State([1, 1, 1] + [0] * (n_in - 3))
+        sampler = Sampler(
+            circuit,
+            state,
+            5000,
+            detector=Detector(photon_counting=counting),
+            min_detection=min_detection,
+            random_seed=9,
+        )
+        results = Backend("slos").run(sampler)
+        expected = reference_output_samples(sampler, lambda _: True, 5000, 9)
+        assert list(results.items()) == list(expected.items())
+
+    @pytest.mark.parametrize("counting", [True, False])
+    def test_post_selection_types_match_reference(self, counting):
+        """
+        Checks post-selection rules, functions and other post-selection objects
+        all produce the samples expected when processing each state of the
+        distribution individually.
+        """
+
+        def function(s):
+            return s[0] + s[1] == 1 and s[3] in {0, 1}
+
+        class CustomPostSelection(PostSelection):
+            pass
+
+        rules = PostSelection()
+        rules.add((0, 1), 1)
+        rules.add(3, (0, 1))
+        custom = CustomPostSelection()
+        custom.add((0, 1), 1)
+        custom.add(3, (0, 1))
+        circuit = Unitary(random_unitary(5, seed=8))
+        circuit.herald(4, 0)
+        expected = None
+        for post_selection in [rules, function, custom]:
+            sampler = Sampler(
+                circuit,
+                State([1, 1, 1, 0]),
+                5000,
+                post_selection=post_selection,
+                detector=Detector(photon_counting=counting),
+                random_seed=12,
+            )
+            results = Backend("permanent").run(sampler)
+            if expected is None:
+                expected = reference_output_samples(sampler, function, 5000, 12)
+            assert list(results.items()) == list(expected.items())
+
+    def test_runner_without_array_function(self):
+        """
+        Checks a SamplerRunner produces the same results when only a function
+        for finding a probability distribution as a dictionary is provided.
+        """
+        backend = PermanentBackend()
+        circuit = Unitary(random_unitary(4, seed=6))
+        circuit.loss(0, 0.3)
+        sampler = Sampler(
+            circuit,
+            State([1, 1, 0, 0]),
+            1000,
+            source=Source(brightness=0.9),
+            random_seed=4,
+        )
+        results = []
+        for args in [
+            (backend.full_probability_distribution,),
+            (
+                backend.full_probability_distribution,
+                backend._probability_arrays,
+            ),
+        ]:
+            runner = SamplerRunner(sampler._generate_task(), *args)
+            runner.distribution_calculator()
+            results.append(runner.run())
+        assert list(results[0].items()) == list(results[1].items())

@@ -33,16 +33,18 @@ max_threads setting. The work is always divided in the same way, so the results
 do not depend on the number of threads used.
 """
 
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING
 
-import numba
 import numpy as np
 from numba import prange
 from numpy.typing import NDArray
 
-from lightworks.__settings import settings
+from .jit import jit as _jit
+from .jit import max_threads
+from .jit import thread_limit as _thread_limit
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The number of rows, after the first, for which all sign combinations are
 # evaluated together when calculating the permanent of a single matrix. The
@@ -62,17 +64,6 @@ CHUNKS = 64
 # The minimum number of terms in a calculation, as n * 2^(n-1) for each n x n
 # matrix, for multiple threads to be used.
 PARALLEL_TERMS = 2**16
-
-F = TypeVar("F", bound=Callable[..., Any])
-
-
-def _jit(parallel: bool = False) -> Callable[[F], F]:
-    """
-    Compiles a function with numba, caching the result to disk. Functions
-    compiled with and without parallel must be defined separately, as these
-    would otherwise share a cache entry.
-    """
-    return cast("Callable[[F], F]", numba.njit(cache=True, parallel=parallel))
 
 
 def permanent(matrix: NDArray[np.complex128]) -> complex:
@@ -150,25 +141,9 @@ def _n_threads(n_terms: int) -> int:
     Finds the number of threads to use for a calculation with the provided
     number of terms, which is limited by the max_threads setting.
     """
-    limit = settings.max_threads
-    if limit == 1 or n_terms < PARALLEL_TERMS:
+    if n_terms < PARALLEL_TERMS:
         return 1
-    available: int = numba.config.NUMBA_NUM_THREADS  # type: ignore[attr-defined]
-    return available if limit is None else min(limit, available)
-
-
-@contextmanager
-def _thread_limit(n_threads: int) -> Generator[None]:
-    """
-    Sets the number of threads used by numba, restoring the previous value
-    once complete.
-    """
-    previous = numba.get_num_threads()
-    numba.set_num_threads(n_threads)
-    try:
-        yield
-    finally:
-        numba.set_num_threads(previous)
+    return max_threads()
 
 
 def _small_permanent(matrix: list[list[complex]]) -> complex:

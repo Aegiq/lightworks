@@ -19,8 +19,13 @@ import numpy as np
 from numpy.typing import NDArray
 
 from lightworks.__settings import settings
+from lightworks.emulator.utils.distribution import (
+    ArrayDistribution,
+    combine_states,
+    sequential_sum,
+)
 from lightworks.emulator.utils.permanent import permanent, permanents
-from lightworks.emulator.utils.state import fock_basis
+from lightworks.emulator.utils.state import fock_basis, fock_basis_array
 from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
 from lightworks.sdk.state import State
 
@@ -194,47 +199,48 @@ class PermanentBackend(FockBackend):
         # Return empty distribution when 0 photons in input
         if input_state.n_photons == 0:
             return {State([0] * circuit.n_modes): 1.0}
+        return self._probability_arrays(circuit, input_state).to_dict()
 
+    def _probability_arrays(
+        self, circuit: CompiledPhotonicCircuit, input_state: State
+    ) -> ArrayDistribution:
+        """
+        Finds the output probability distribution for the provided circuit and
+        input state, stored as arrays.
+        """
+        n_modes = circuit.n_modes
+        if input_state.n_photons == 0:
+            return ArrayDistribution(
+                np.zeros((1, n_modes), dtype=np.uint8), np.ones(1)
+            )
         # Add extra states for loss modes here when included
         if circuit.loss_modes > 0:
             input_state += State([0] * circuit.loss_modes)
         # For a given input work out all possible outputs and their probability
-        out_states = fock_basis(len(input_state), input_state.n_photons)
+        out_states = fock_basis_array(len(input_state), input_state.n_photons)
         probs = output_probabilities(circuit.U_full, input_state.s, out_states)
-        threshold = settings.sampler_probability_threshold
-        n_modes = circuit.n_modes
+        kept = probs > settings.sampler_probability_threshold
         # Without loss each output is a unique measured state
         if not circuit.loss_modes:
-            return {
-                State(ostate): p
-                for ostate, p in zip(out_states, probs, strict=True)
-                if p > threshold
-            }
+            return ArrayDistribution(out_states[kept], probs[kept])
         # Otherwise only care about non-loss modes, so combine any outputs
-        # which are equivalent across these
-        combined: dict[tuple[int, ...], float] = {}
-        for ostate, p in zip(out_states, probs, strict=True):
-            if p > threshold:
-                meas_state = tuple(ostate[:n_modes])
-                if meas_state in combined:
-                    combined[meas_state] += p
-                else:
-                    combined[meas_state] = p
-        # Skip any zero photon states
-        combined.pop((0,) * n_modes, None)
-        pdist = {State(list(s)): p for s, p in combined.items()}
-        # Work out zero photon component before saving to unique results
-        total_prob = sum(pdist.values())
+        # which are equivalent across these, skipping zero photon states
+        combined = combine_states(out_states[kept, :n_modes], probs[kept])
+        photons = combined.states.any(axis=1)
+        states = combined.states[photons]
+        probs = combined.probabilities[photons]
+        # Then work out the zero photon component
+        total_prob = sequential_sum(probs)
         if total_prob < 1:
-            pdist[State([0] * n_modes)] = 1 - total_prob
-
-        return pdist
+            states = np.vstack((states, np.zeros((1, n_modes), states.dtype)))
+            probs = np.append(probs, 1 - total_prob)
+        return ArrayDistribution(states, probs)
 
 
 def output_probabilities(
     unitary: NDArray[np.complex128],
     in_state: list[int],
-    out_states: list[list[int]],
+    out_states: list[list[int]] | NDArray[np.integer],
 ) -> NDArray[np.float64]:
     """
     Calculates the probability of each of a set of output states for the
@@ -261,7 +267,7 @@ def output_probabilities(
 def output_amplitudes(
     unitary: NDArray[np.complex128],
     in_state: list[int],
-    out_states: list[list[int]],
+    out_states: list[list[int]] | NDArray[np.integer],
 ) -> NDArray[np.complex128]:
     """
     Calculates the probability amplitude of each of a set of output states for
@@ -302,7 +308,7 @@ def output_amplitudes(
     # Outputs are processed in blocks to limit the size of the arrays created
     block = max(BLOCK_SIZE // n_photons**2, 1)
     for start in range(0, len(out_states), block):
-        outs = np.array(out_states[start : start + block])
+        outs = np.asarray(out_states[start : start + block])
         # Find the mode, and so row of the unitary, for each photon in an output
         rows = np.repeat(np.tile(modes, len(outs)), outs.ravel()).reshape(
             len(outs), n_photons

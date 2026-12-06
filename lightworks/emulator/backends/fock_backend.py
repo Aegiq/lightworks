@@ -24,10 +24,10 @@ from lightworks.emulator.simulation import (
     SamplerRunner,
     SimulatorRunner,
 )
+from lightworks.emulator.utils.distribution import ArrayDistribution
 from lightworks.emulator.utils.exceptions import BackendError
 from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
 from lightworks.sdk.results import (
-    ProbabilityDistribution,
     Result,
     SamplingResult,
     SimulationResult,
@@ -67,23 +67,22 @@ class FockBackend(EmulatorBackend):
     @run.register
     def run_sampler(self, task: Sampler) -> SamplingResult:
         data = task._generate_task()
-        runner = SamplerRunner(data, self.full_probability_distribution)
+        runner = SamplerRunner(
+            data, self.full_probability_distribution, self._probability_arrays
+        )
         cached_results = self._check_cache(data)
         if cached_results is not None:
-            runner.probability_distribution = cached_results["pdist"]
+            runner.distribution = cached_results["distribution"]
             runner.herald_cache = cached_results["herald_cache"]
-            task._probability_distribution = ProbabilityDistribution(
-                cached_results["pdist"]
-            )
         else:
-            task._probability_distribution = ProbabilityDistribution(
-                runner.distribution_calculator()
-            )
+            runner.distribution_calculator()
             results = {
-                "pdist": runner.probability_distribution,
+                "distribution": runner.distribution,
                 "herald_cache": runner.herald_cache,
             }
             self._add_to_cache(data, results)
+        # The dictionary of the distribution is only created if requested
+        task._probability_distribution = runner.distribution.to_dict
         return runner.run()
 
     # Below defaults are defined for all possible methods in case they are
@@ -161,4 +160,18 @@ class FockBackend(EmulatorBackend):
         raise BackendError(
             "Current backend does not implement full_probability_distribution "
             "method."
+        )
+
+    def _probability_arrays(
+        self, circuit: CompiledPhotonicCircuit, input_state: State
+    ) -> ArrayDistribution:
+        """
+        Finds the output probability distribution for the provided circuit and
+        input state, stored as arrays. By default this is converted from the
+        full_probability_distribution method, backends can replace it where
+        the arrays can be found directly.
+        """
+        return ArrayDistribution.from_dict(
+            self.full_probability_distribution(circuit, input_state),
+            circuit.n_modes,
         )

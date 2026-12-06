@@ -15,7 +15,7 @@
 """
 Benchmarks for output probability distribution calculations.
 
-This is typically the dominant cost of a sampling run, as a permanent must be
+This is typically the dominant cost of a sampling run, as an amplitude must be
 found for every output state compatible with the input. The time is strongly
 dependent on the total state space, which grows with both the mode and photon
 numbers, and with any loss modes included in a circuit.
@@ -25,6 +25,7 @@ import pytest
 
 from lightworks import State, random_unitary
 from lightworks.emulator.backends import PermanentBackend, SLOSBackend
+from lightworks.emulator.utils.slos import output_amplitudes
 from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
 from lightworks.sdk.circuit.photonic_components import Loss, UnitaryMatrix
 
@@ -101,3 +102,25 @@ def test_slos_distribution(benchmark, n_modes, n_photons) -> None:
     circuit = compiled_circuit(n_modes)
     state = State([1] * n_photons + [0] * (n_modes - n_photons))
     benchmark(lambda: backend.full_probability_distribution(circuit, state))
+
+
+def test_slos_distribution_loss(benchmark) -> None:
+    """
+    Time the SLOS backend when loss modes are included, which requires the
+    probabilities of outputs to be combined across the loss modes.
+    """
+    backend = SLOSBackend()
+    circuit = compiled_circuit(8, loss_modes=2)
+    state = State([1, 1, 1, 1, 0, 0, 0, 0])
+    benchmark(lambda: backend.full_probability_distribution(circuit, state))
+
+
+def test_slos_amplitudes(benchmark) -> None:
+    """
+    Time the calculation of all output amplitudes with the SLOS method, without
+    the creation of a probability distribution. For a large number of outputs
+    the creation of the distribution can take longer than this calculation.
+    """
+    unitary = random_unitary(16, seed=1)
+    state = [1] * 8 + [0] * 8
+    benchmark(lambda: output_amplitudes(unitary, state))

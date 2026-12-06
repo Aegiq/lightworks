@@ -151,3 +151,63 @@ def test_sample_imperfect_source(benchmark) -> None:
         source=source,
     )
     benchmark(lambda: Backend("permanent").run(sampler))
+
+
+def test_sample_large_distribution(benchmark) -> None:
+    """
+    Time sampling in output mode from a distribution with many output states,
+    using the SLOS backend.
+
+    A new backend is used for each round, so this includes calculating the
+    distribution and applying the detector and heralding to every state of it.
+    """
+    circuit = Unitary(random_unitary(13, seed=1))
+    circuit.herald(12, 0)
+    sampler = Sampler(
+        circuit,
+        State([1] * 6 + [0] * 6),
+        N_SAMPLES,
+        detector=Detector(photon_counting=False),
+        random_seed=1,
+    )
+    benchmark(lambda: Backend("slos").run(sampler))
+
+
+def test_sample_lossy_brightness(benchmark) -> None:
+    """
+    Time sampling from a lossy circuit with an imperfect source brightness,
+    using the SLOS backend.
+
+    Each combination of input photons produces a separate distribution, which
+    must be combined. A new backend is used for each round so that this is
+    included in the timing.
+    """
+    circuit = Unitary(random_unitary(10, seed=1))
+    for mode in range(10):
+        circuit.loss(mode, 0.1)
+    sampler = Sampler(
+        circuit,
+        State([1] * 5 + [0] * 5),
+        N_SAMPLES,
+        source=Source(brightness=0.9),
+        random_seed=1,
+    )
+    benchmark(lambda: Backend("slos").run(sampler))
+
+
+def test_sample_lossy_permanent(benchmark) -> None:
+    """
+    Time sampling from a lossy circuit using the permanent backend.
+
+    The permanent backend finds the probability of every output across both
+    the circuit and loss modes, combining those which are equivalent across
+    the circuit modes. A new backend is used for each round so that this is
+    included in the timing.
+    """
+    circuit = Unitary(random_unitary(8, seed=1))
+    for mode in range(8):
+        circuit.loss(mode, 0.1)
+    sampler = Sampler(
+        circuit, State([1] * 4 + [0] * 4), N_SAMPLES, random_seed=1
+    )
+    benchmark(lambda: Backend("permanent").run(sampler))
