@@ -193,3 +193,21 @@ def test_sample_lossy_brightness(benchmark) -> None:
         random_seed=1,
     )
     benchmark(lambda: Backend("slos").run(sampler))
+
+
+def test_sample_lossy_permanent(benchmark) -> None:
+    """
+    Time sampling from a lossy circuit using the permanent backend.
+
+    The permanent backend finds the probability of every output across both
+    the circuit and loss modes, combining those which are equivalent across
+    the circuit modes. A new backend is used for each round so that this is
+    included in the timing.
+    """
+    circuit = Unitary(random_unitary(8, seed=1))
+    for mode in range(8):
+        circuit.loss(mode, 0.1)
+    sampler = Sampler(
+        circuit, State([1] * 4 + [0] * 4), N_SAMPLES, random_seed=1
+    )
+    benchmark(lambda: Backend("permanent").run(sampler))

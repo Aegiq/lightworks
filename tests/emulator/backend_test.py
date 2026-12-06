@@ -33,6 +33,7 @@ from lightworks.emulator.backends import (
     PermanentBackend,
     SLOSBackend,
 )
+from lightworks.emulator.utils.state import fock_basis, fock_basis_array
 from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
 from lightworks.sdk.circuit.photonic_components import Loss, UnitaryMatrix
 
@@ -351,6 +352,71 @@ class TestPermanentMultipleOutputs:
         """
         with pytest.raises(ValueError):
             PermanentBackend().state_generator(n_modes, 2)
+
+    @pytest.mark.parametrize(
+        ("n_modes", "n_photons"),
+        [(1, 0), (1, 3), (2, 0), (3, 2), (5, 3), (4, 5), (30, 2), (3, 300)],
+    )
+    def test_fock_basis_array(self, n_modes, n_photons):
+        """
+        Checks the array version of the Fock basis contains the same states in
+        the same order as the list version, including when the photon number
+        cannot be stored in 8 bits.
+        """
+        states = fock_basis_array(n_modes, n_photons)
+        assert states.tolist() == fock_basis(n_modes, n_photons)
+        assert states.shape[1] == n_modes
+
+    @pytest.mark.parametrize("n_modes", [0, -1])
+    def test_fock_basis_array_invalid_modes(self, n_modes):
+        """
+        Checks an error is raised when the number of modes is not positive.
+        """
+        with pytest.raises(ValueError):
+            fock_basis_array(n_modes, 2)
+
+    @pytest.mark.parametrize(
+        "input_state", [[1, 1, 0, 0], [2, 0, 1, 0], [0, 3, 0, 0]]
+    )
+    def test_lossy_distribution_order(self, input_state):
+        """
+        Checks the distribution for a lossy circuit matches that found by
+        adding the probability of each output to a dictionary in turn,
+        including the order of the states, with the zero photon state last.
+        """
+        circuit = CompiledPhotonicCircuit(4)
+        circuit.add(UnitaryMatrix(0, random_unitary(4, seed=34), ""))
+        circuit.add(Loss(0, 0.3))
+        circuit.add(Loss(3, 0.5))
+        backend = PermanentBackend()
+        full_input = input_state + [0] * circuit.loss_modes
+        outputs = backend.state_generator(len(full_input), sum(input_state))
+        probs = backend.probabilities(circuit.U_full, full_input, outputs)
+        expected: dict[State, float] = {}
+        for output, p in zip(outputs, probs, strict=True):
+            state = State(output[:4])
+            expected[state] = expected.get(state, 0) + p
+        vacuum = expected.pop(State([0] * 4))
+        expected[State([0] * 4)] = vacuum
+        dist = backend.full_probability_distribution(
+            circuit, State(input_state)
+        )
+        assert list(dist) == list(expected)
+        assert list(dist.values()) == pytest.approx(list(expected.values()))
+
+    def test_all_photons_lost(self):
+        """
+        Checks only the zero photon state is returned when all photons are
+        lost.
+        """
+        circuit = CompiledPhotonicCircuit(3)
+        circuit.add(UnitaryMatrix(0, random_unitary(3, seed=35), ""))
+        for mode in range(3):
+            circuit.add(Loss(mode, 1))
+        dist = PermanentBackend().full_probability_distribution(
+            circuit, State([1, 1, 0])
+        )
+        assert dist == {State([0, 0, 0]): 1}
 
 
 class TestSlos:
