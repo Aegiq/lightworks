@@ -30,6 +30,13 @@ from lightworks import (
 from lightworks.emulator import Backend, Detector, Source
 from lightworks.emulator.backends import PermanentBackend
 from lightworks.emulator.simulation import SamplerRunner
+from lightworks.emulator.simulation.probability_distribution import pdist_calc
+from lightworks.emulator.utils.distribution import (
+    ArrayDistribution,
+    sequential_sum,
+)
+from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
+from lightworks.sdk.circuit.photonic_components import Loss
 from lightworks.sdk.results import ProbabilityDistribution
 
 P_BACKEND = Backend("permanent")
@@ -829,13 +836,17 @@ class TestSamplerDistributionProcessing:
         assert p1 is not p2
         assert list(p1.items()) == list(p2.items())
 
-    def test_probability_distribution_lossy_source(self):
+    @pytest.mark.parametrize("backend", ["permanent", "slos"])
+    @pytest.mark.parametrize("seed", range(8))
+    def test_probability_distribution_lossy_source(self, backend, seed):
         """
         Checks the combined distribution from an imperfect source in a lossy
         circuit has the vacuum state probability set so that it is
-        normalised.
+        normalised. Whether the total probability before this is slightly
+        above or below 1 depends on rounding, so a number of circuits are
+        used.
         """
-        circuit = Unitary(random_unitary(4, seed=2))
+        circuit = Unitary(random_unitary(4, seed=seed))
         for i in range(4):
             circuit.loss(i, 0.2)
         sampler = Sampler(
@@ -844,11 +855,42 @@ class TestSamplerDistributionProcessing:
             100,
             source=Source(brightness=0.8),
         )
-        Backend("slos").run(sampler)
+        Backend(backend).run(sampler)
         dist = sampler.probability_distribution
         assert sum(dist.values()) == pytest.approx(1)
         assert len(set(dist)) == len(dist)
         assert State([0, 0, 0, 0]) in dist
+
+    @pytest.mark.parametrize(
+        ("states", "probs"),
+        [
+            ([[1, 0], [0, 1], [0, 0]], [0.3, 0.6, 0.1]),
+            ([[0, 0], [1, 0], [0, 1]], [0.2, 0.7, 0.1]),
+        ],
+        ids=["vacuum-last", "vacuum-first"],
+    )
+    def test_vacuum_probability_rounding(self, states, probs):
+        """
+        Checks an existing vacuum state probability is kept when a normalised
+        distribution sums to slightly less than 1 because of rounding, rather
+        than being replaced by the small remainder.
+        """
+        circuit = CompiledPhotonicCircuit(2)
+        circuit.add(Loss(0, 0.5))
+        dist = ArrayDistribution(np.array(states), np.array(probs))
+        assert sequential_sum(dist.probabilities) < 1
+
+        def probability_func(
+            _circuit: CompiledPhotonicCircuit, _input_state: State
+        ) -> ArrayDistribution:
+            return dist
+
+        result = pdist_calc(
+            circuit, {State([1, 0]): 1}, probability_func
+        ).to_dict()
+        vacuum = probs[states.index([0, 0])]
+        assert result[State([0, 0])] == pytest.approx(vacuum)
+        assert sum(result.values()) == pytest.approx(1)
 
     @pytest.mark.parametrize(
         ("heralds", "counting", "min_detection"),
