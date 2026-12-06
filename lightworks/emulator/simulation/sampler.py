@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections import Counter
 from collections.abc import Callable
 
 import numpy as np
@@ -199,7 +198,7 @@ class SamplerRunner(RunnerABC):
             self.probability_distribution = {
                 k: v / total_p for k, v in self.probability_distribution.items()
             }
-        filtered_samples = []
+        counted: dict[State, int] = {}
         # Get heralds and pre-calculate items
         heralds = self.data.circuit.heralds.output
         if (
@@ -214,10 +213,11 @@ class SamplerRunner(RunnerABC):
         herald_items = list(heralds.items())
         # Set detector seed before sampling
         self.detector._set_random_seed(seed)
-        # Process output states
+        # Process output states, the detector response is found for all
+        # samples of a state at once so each measured state is checked once
         for state, count in samples.items():
-            for _ in range(count):
-                output_state = self.detector._get_output(state)
+            outputs = self.detector._get_outputs(state, count)
+            for output_state, output_count in outputs.items():
                 # Checks herald requirements are met
                 for m, n in herald_items:
                     if output_state[m] != n:
@@ -233,8 +233,9 @@ class SamplerRunner(RunnerABC):
                         post_select.validate(herald_state)
                         and herald_state.n_photons >= min_detection
                     ):
-                        filtered_samples.append(herald_state)
-        counted = dict(Counter(filtered_samples))
+                        counted[herald_state] = (
+                            counted.get(herald_state, 0) + output_count
+                        )
         return SamplingResult(counted, self.data.input_state)
 
     def _sample_N_outputs(  # ruff: ignore[invalid-function-name]
@@ -338,15 +339,24 @@ class SamplerRunner(RunnerABC):
         number of samples, returning this as a dictionary of states and counts.
         """
         # Re-normalise distribution probabilities
-        mapping = dict(enumerate(distribution))
+        states = list(distribution)
         probs = np.array(list(distribution.values()), dtype=float)
         if normalize:
             probs /= sum(probs)
         # Generate N random samples and then process and count output states
         rng = np.random.default_rng(process_random_seed(seed))
-        samples = rng.choice(range(len(mapping)), p=probs, size=n_samples)
-        # Count states and convert to results object
-        return {mapping[n]: c for n, c in Counter(samples).items()}
+        samples = rng.choice(len(states), p=probs, size=n_samples)
+        # Count states and find where each was first sampled, as the results
+        # are returned in this order
+        counts = np.bincount(samples, minlength=len(states))
+        first = np.full(len(states), n_samples)
+        np.minimum.at(first, samples, np.arange(n_samples))
+        sampled = np.flatnonzero(counts)
+        order = sampled[np.argsort(first[sampled])]
+        return {
+            states[i]: c
+            for i, c in zip(order.tolist(), counts[order].tolist(), strict=True)
+        }
 
 
 class _HeraldCache:

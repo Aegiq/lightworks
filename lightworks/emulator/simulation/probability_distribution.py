@@ -13,7 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable
-from typing import Any
+from operator import add
 
 from multimethod import multimethod
 
@@ -125,31 +125,32 @@ def annotated_state_pdist_calc(
         input_combinations[state] = states
     # For each of the unique inputs then need to work out the probability
     # distribution
-    unique_results: dict[State, Any] = {}
+    # The outputs of each are stored as tuples rather than states, as a large
+    # number of these need to be combined and this is much faster with tuples.
+    unique_results: dict[State, list[tuple[tuple[int, ...], float]]] = {}
     for in_state in unique_inputs:
         # Calculate sub distribution and store
-        unique_results[in_state[: circuit.n_modes]] = probability_func(
-            circuit, in_state
-        )
+        sub_dist = probability_func(circuit, in_state)
+        unique_results[in_state[: circuit.n_modes]] = [
+            (tuple(s), p) for s, p in sub_dist.items()
+        ]
 
-    # Pre-calculate dictionary items to improve speed
-    for r, pdist in unique_results.items():
-        unique_results[r] = list(pdist.items())
     # Then combine the results above to work out the true output
     # probability for the inputs.
-    stats_dict = {}
+    stats_dict: dict[tuple[int, ...], float] = {}
     for istate, combination in input_combinations.items():
-        pdist = {}
+        pdist: dict[tuple[int, ...], float] = {}
         # Loop over states included in each combination
         for d in combination:
             if not pdist:
                 pdist = dict(unique_results[d])
             else:
-                new_pdist = {}
-                # Combine existing distribution with new one
+                new_pdist: dict[tuple[int, ...], float] = {}
+                # Combine existing distribution with new one, merging each
+                # pair of outputs by summing the photons in each mode
                 for output, p1 in pdist.items():
                     for result, p2 in unique_results[d]:
-                        new_state = output.merge(result)
+                        new_state = tuple(map(add, output, result))
                         if new_state not in new_pdist:
                             new_pdist[new_state] = p1 * p2
                         else:
@@ -162,4 +163,4 @@ def annotated_state_pdist_calc(
                 stats_dict[ostate] = ip * op
             else:
                 stats_dict[ostate] += ip * op
-    return stats_dict
+    return {State(list(s)): p for s, p in stats_dict.items()}

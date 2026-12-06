@@ -12,15 +12,39 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from math import comb
+
 import numpy as np
 import pytest
 
-from lightworks import Sampler, Simulator, State, Unitary, random_unitary
+from lightworks import (
+    Analyzer,
+    PhotonicCircuit,
+    Sampler,
+    Simulator,
+    State,
+    Unitary,
+    random_unitary,
+)
 from lightworks.emulator import Backend, BackendError
 from lightworks.emulator.backends import (
+    FockBackend,
     PermanentBackend,
     SLOSBackend,
 )
+from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
+from lightworks.sdk.circuit.photonic_components import Loss, UnitaryMatrix
+
+
+class SinglePairBackend(PermanentBackend):
+    """
+    Version of the permanent backend which uses the default methods from the
+    FockBackend for calculating multiple values, meaning each input/output pair
+    is evaluated individually.
+    """
+
+    probabilities = FockBackend.probabilities
+    probability_amplitudes = FockBackend.probability_amplitudes
 
 
 class TestBackend:
@@ -224,6 +248,110 @@ class TestPermanent:
         assert p == pytest.approx(0.25051188442720407, 1e-8)
 
 
+class TestPermanentMultipleOutputs:
+    """
+    Specific tests for the permanent backend, checking that the calculation of
+    values for many outputs at once matches that for individual outputs.
+    """
+
+    @pytest.mark.parametrize(
+        "input_state",
+        [[1, 0, 1, 0, 1], [1, 1, 0, 0, 0], [2, 0, 0, 3, 0], [0, 0, 4, 0, 0]],
+    )
+    def test_probability_amplitudes(self, input_state):
+        """
+        Checks probability amplitudes for a set of outputs are equivalent to
+        those calculated for each output individually.
+        """
+        backend = PermanentBackend()
+        unitary = random_unitary(5, seed=11)
+        outputs = backend.state_generator(5, sum(input_state))
+        amplitudes = backend.probability_amplitudes(
+            unitary, input_state, outputs
+        )
+        assert len(amplitudes) == len(outputs)
+        for output, amplitude in zip(outputs, amplitudes, strict=True):
+            assert amplitude == pytest.approx(
+                backend.probability_amplitude(unitary, input_state, output)
+            )
+
+    @pytest.mark.parametrize(
+        "input_state",
+        [[1, 0, 1, 0, 1], [1, 1, 0, 0, 0], [2, 0, 0, 3, 0], [0, 0, 4, 0, 0]],
+    )
+    def test_probabilities(self, input_state):
+        """
+        Checks probabilities for a set of outputs are equivalent to those
+        calculated for each output individually, and that these sum to 1.
+        """
+        backend = PermanentBackend()
+        unitary = random_unitary(5, seed=12)
+        outputs = backend.state_generator(5, sum(input_state))
+        probs = backend.probabilities(unitary, input_state, outputs)
+        assert sum(probs) == pytest.approx(1)
+        for output, prob in zip(outputs, probs, strict=True):
+            assert prob == pytest.approx(
+                backend.probability(unitary, input_state, output)
+            )
+
+    def test_probabilities_no_photons(self):
+        """
+        Checks the vacuum state is returned with a probability of 1 when the
+        input does not contain any photons.
+        """
+        backend = PermanentBackend()
+        probs = backend.probabilities(random_unitary(3), [0] * 3, [[0] * 3])
+        assert list(probs) == [1]
+
+    def test_probabilities_subset(self):
+        """
+        Checks correct values are returned when only some of the possible
+        outputs are requested, including when an output is repeated.
+        """
+        backend = PermanentBackend()
+        unitary = random_unitary(4, seed=13)
+        outputs = [[0, 2, 1, 0], [1, 1, 1, 0], [0, 2, 1, 0], [0, 0, 0, 3]]
+        probs = backend.probabilities(unitary, [1, 1, 0, 1], outputs)
+        for output, prob in zip(outputs, probs, strict=True):
+            assert prob == pytest.approx(
+                backend.probability(unitary, [1, 1, 0, 1], output)
+            )
+
+    @pytest.mark.parametrize(("n_modes", "n_photons"), [(3, 2), (5, 3), (4, 5)])
+    def test_state_generator(self, n_modes, n_photons):
+        """
+        Checks the state generator produces all unique states for a number of
+        modes and photons.
+        """
+        states = PermanentBackend().state_generator(n_modes, n_photons)
+        assert len(states) == comb(n_modes + n_photons - 1, n_photons)
+        assert len({tuple(s) for s in states}) == len(states)
+        assert all(len(s) == n_modes for s in states)
+        assert all(sum(s) == n_photons for s in states)
+
+    def test_state_generator_ordering(self):
+        """
+        Checks the ordering of the produced states is as expected, as this
+        determines the order of values within a probability distribution.
+        """
+        assert PermanentBackend().state_generator(3, 2) == [
+            [2, 0, 0],
+            [1, 1, 0],
+            [0, 2, 0],
+            [1, 0, 1],
+            [0, 1, 1],
+            [0, 0, 2],
+        ]
+
+    @pytest.mark.parametrize("n_modes", [0, -1])
+    def test_state_generator_invalid_modes(self, n_modes):
+        """
+        Checks an error is raised when the number of modes is not positive.
+        """
+        with pytest.raises(ValueError):
+            PermanentBackend().state_generator(n_modes, 2)
+
+
 class TestSlos:
     """
     Specific tests for SLOS function to check for errors in calculation.
@@ -246,6 +374,77 @@ class TestSlos:
             -0.0825807219472892 + 0.0727188703263498j
         )
 
+    @pytest.mark.parametrize(
+        "input_state",
+        [
+            [1, 0, 1, 0],
+            [1, 1, 1, 1],
+            [0, 2, 0, 1],
+            [3, 0, 2, 0],
+            [0, 0, 5, 0],
+            [4, 0, 0, 3],
+            [0, 1, 0, 0],
+        ],
+    )
+    def test_permanent_equivalence(self, input_state):
+        """
+        Checks the amplitudes calculated for all outputs are equivalent to
+        those found with the permanent, including when the input has a number
+        of photons in the same mode.
+        """
+        unitary = random_unitary(4, seed=31)
+        r = SLOSBackend().calculate(unitary, State(input_state))
+        backend = PermanentBackend()
+        outputs = backend.state_generator(4, sum(input_state))
+        assert len(r) == len(outputs)
+        for output in outputs:
+            assert r[tuple(output)] == pytest.approx(
+                backend.probability_amplitude(unitary, input_state, output)
+            )
+
+    def test_output_ordering(self):
+        """
+        Checks the ordering of the calculated outputs is as expected, as this
+        determines the order of values within a probability distribution.
+        """
+        r = SLOSBackend().calculate(random_unitary(3), State([1, 0, 1]))
+        assert list(r) == [
+            (2, 0, 0),
+            (1, 1, 0),
+            (1, 0, 1),
+            (0, 2, 0),
+            (0, 1, 1),
+            (0, 0, 2),
+        ]
+
+    def test_no_photons(self):
+        """
+        Checks only the vacuum state is returned when the input does not
+        contain any photons.
+        """
+        r = SLOSBackend().calculate(random_unitary(3), State([0, 0, 0]))
+        assert r == {(0, 0, 0): 1}
+
+    @pytest.mark.parametrize("input_state", [[1, 1, 0, 0], [2, 0, 1, 0]])
+    def test_lossy_permanent_equivalence(self, input_state):
+        """
+        Checks the probability distribution calculated with a lossy circuit is
+        equivalent between the SLOS and permanent backends.
+        """
+        circuit = CompiledPhotonicCircuit(4)
+        circuit.add(UnitaryMatrix(0, random_unitary(4, seed=32), ""))
+        circuit.add(Loss(0, 0.2))
+        circuit.add(Loss(2, 0.4))
+        p1 = PermanentBackend().full_probability_distribution(
+            circuit, State(input_state)
+        )
+        p2 = SLOSBackend().full_probability_distribution(
+            circuit, State(input_state)
+        )
+        assert set(p1) == set(p2)
+        for state, prob in p1.items():
+            assert p2[state] == pytest.approx(prob)
+
 
 class TestFockBackend:
     """
@@ -265,3 +464,64 @@ class TestFockBackend:
         # Get data and check if it matches the cache
         results = backend._check_cache(sampler._generate_task())
         assert results is not None
+
+    def test_default_probabilities(self):
+        """
+        Checks the default methods for calculation of values across multiple
+        outputs use the methods for a single output of the backend.
+        """
+        backend = SinglePairBackend()
+        unitary = random_unitary(4, seed=21)
+        outputs = [[2, 0, 0, 0], [0, 1, 1, 0], [0, 0, 1, 1]]
+        probs = backend.probabilities(unitary, [1, 0, 1, 0], outputs)
+        amplitudes = backend.probability_amplitudes(
+            unitary, [1, 0, 1, 0], outputs
+        )
+        assert probs.dtype == float
+        assert amplitudes.dtype == complex
+        for i, output in enumerate(outputs):
+            assert probs[i] == backend.probability(
+                unitary, [1, 0, 1, 0], output
+            )
+            assert amplitudes[i] == backend.probability_amplitude(
+                unitary, [1, 0, 1, 0], output
+            )
+
+    @pytest.mark.parametrize("loss", [0, 0.2])
+    def test_analyzer_single_pair_equivalence(self, loss):
+        """
+        Checks Analyzer results are equivalent when all outputs are calculated
+        at once and when each input/output pair is calculated individually.
+        """
+        circuit = PhotonicCircuit(4)
+        circuit.add(Unitary(random_unitary(4, seed=22)))
+        for m in range(3):
+            circuit.bs(m, reflectivity=0.3 + 0.1 * m, loss=loss)
+        circuit.herald(3, 0)
+        analyzer = Analyzer(
+            circuit,
+            [State([1, 1, 0]), State([0, 2, 0])],
+            post_selection=lambda s: s[0] <= 1,
+        )
+        r1 = PermanentBackend().run(analyzer)
+        r2 = SinglePairBackend().run(analyzer)
+        assert r1.outputs == r2.outputs
+        assert r1.array == pytest.approx(r2.array)
+        assert r1.performance == pytest.approx(r2.performance)
+
+    @pytest.mark.parametrize("loss", [0, 0.2])
+    def test_simulator_single_pair_equivalence(self, loss):
+        """
+        Checks Simulator results are equivalent when all outputs are calculated
+        at once and when each input/output pair is calculated individually.
+        """
+        circuit = PhotonicCircuit(4)
+        circuit.add(Unitary(random_unitary(4, seed=23)))
+        for m in range(3):
+            circuit.bs(m, reflectivity=0.3 + 0.1 * m, loss=loss)
+        circuit.herald(3, 0)
+        simulator = Simulator(circuit, [State([1, 1, 0]), State([0, 2, 0])])
+        r1 = PermanentBackend().run(simulator)
+        r2 = SinglePairBackend().run(simulator)
+        assert r1.outputs == r2.outputs
+        assert r1.array == pytest.approx(r2.array)

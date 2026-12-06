@@ -667,3 +667,36 @@ class TestSettings:
         """
         assert "sampler_probability_threshold" in str(settings)
         assert "sampler_probability_threshold" in repr(settings)
+
+    def test_max_threads_default(self):
+        """
+        Checks calculations are limited to a single thread by default.
+        """
+        assert settings.max_threads == 1
+
+    @pytest.mark.parametrize("value", [None, 1, 4, np.int64(2)])
+    def test_max_threads(self, value, monkeypatch):
+        """
+        Checks max_threads can be set to None or a positive integer.
+        """
+        monkeypatch.setattr(settings, "max_threads", value)
+        assert settings.max_threads == value
+        assert settings.max_threads is None or type(settings.max_threads) is int
+
+    @pytest.mark.parametrize("value", [1.0, "2", True, [1]])
+    def test_max_threads_invalid_type(self, value):
+        """
+        Checks a type error is raised when max_threads is not an integer.
+        """
+        with pytest.raises(TypeError):
+            settings.max_threads = value
+        assert settings.max_threads == 1
+
+    @pytest.mark.parametrize("value", [0, -1])
+    def test_max_threads_invalid_value(self, value):
+        """
+        Checks a value error is raised when max_threads is less than 1.
+        """
+        with pytest.raises(ValueError, match="at least 1"):
+            settings.max_threads = value
+        assert settings.max_threads == 1

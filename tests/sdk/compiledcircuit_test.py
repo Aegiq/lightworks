@@ -14,18 +14,36 @@
 
 import numpy as np
 import pytest
+import sympy as sp
 
 from lightworks import ModeRangeError, Parameter, random_unitary
 from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
 from lightworks.sdk.circuit.photonic_components import (
     Barrier,
     BeamSplitter,
+    Component,
     Group,
     Loss,
     ModeSwaps,
     PhaseShifter,
     UnitaryMatrix,
 )
+from lightworks.sdk.utils.param_unitary import ParameterizedUnitary
+
+COMPONENTS = [
+    Barrier(list(range(4))),
+    BeamSplitter(1, 3, 0.4, "Rx"),
+    BeamSplitter(3, 0, 0.7, "H"),
+    BeamSplitter(2, 3, Parameter(0.2), "Rx"),
+    Loss(1, 0.5),
+    Loss(4, Parameter(0.3)),
+    ModeSwaps({0: 2, 2: 1, 1: 0}),
+    ModeSwaps({1: 4, 4: 3, 3: 1}),
+    PhaseShifter(3, 0.6),
+    PhaseShifter(0, Parameter(1.2)),
+    UnitaryMatrix(1, random_unitary(4), ""),
+    UnitaryMatrix(0, random_unitary(5), ""),
+]
 
 
 class TestCompiledCircuit:
@@ -178,3 +196,89 @@ class TestCompiledCircuit:
         circuit.add_herald(0, 1, 0, 0)
         with pytest.raises(ValueError):
             circuit.add_herald(1, 1, 0, 0)
+
+
+class TestComponentApply:
+    """
+    Unit tests to confirm components produce the same result when they are
+    applied directly to a unitary as when their full unitary matrix is used.
+    """
+
+    @pytest.mark.parametrize("component", COMPONENTS)
+    def test_apply(self, component):
+        """
+        Checks that applying a component to an existing unitary is equivalent
+        to multiplication by the unitary of the component.
+        """
+        unitary = random_unitary(6)
+        expected = component.get_unitary(6) @ unitary
+        assert component.apply(unitary) == pytest.approx(expected)
+
+    def test_apply_default(self):
+        """
+        Checks the default apply method, which is used when a component does
+        not define its own, is equivalent to using the component unitary.
+        """
+        component = BeamSplitter(1, 3, 0.4, "Rx")
+        unitary = random_unitary(6)
+        expected = component.get_unitary(6) @ unitary
+        assert Component.apply(component, unitary) == pytest.approx(expected)
+
+    @pytest.mark.parametrize("component", COMPONENTS)
+    def test_addition_to_existing_unitary(self, component):
+        """
+        Confirms each component is correctly included when it is added to a
+        compiled circuit which already contains other components.
+        """
+        existing = UnitaryMatrix(0, random_unitary(5), "")
+        c = CompiledPhotonicCircuit(5)
+        c.add(existing)
+        c.add(component)
+        expected = component.get_unitary(c.total_modes) @ existing.get_unitary(
+            c.total_modes
+        )
+        assert c.U_full == pytest.approx(expected)
+
+    def test_circuit_spec(self):
+        """
+        Checks the serialized circuit spec matches that from each component,
+        including for unitary matrices, which are not serialized until the
+        spec is requested.
+        """
+        components = [
+            BeamSplitter(1, 3, 0.4, "Rx"),
+            UnitaryMatrix(1, random_unitary(4), "U"),
+            PhaseShifter(3, 0.6),
+            ModeSwaps({0: 2, 2: 1, 1: 0}),
+        ]
+        c = CompiledPhotonicCircuit(5)
+        for component in components:
+            c.add(component)
+        expected = [component.serialize() for component in components]
+        assert c._circuit_spec == expected
+        # Also confirm this is unchanged when retrieved again
+        assert c._circuit_spec == expected
+
+    def test_circuit_spec_parameterized_unitary(self):
+        """
+        Checks the serialized form of a parameterized unitary uses the values
+        from when it was added to the circuit, rather than those when the spec
+        is requested.
+        """
+        th = sp.Symbol("theta")
+        unitary_mat = sp.Matrix(
+            [
+                [sp.cos(th / 2), -1j * sp.sin(th / 2)],
+                [-1j * sp.sin(th / 2), sp.cos(th / 2)],
+            ]
+        )
+        theta = Parameter(0.1)
+        component = UnitaryMatrix(
+            1, ParameterizedUnitary(unitary_mat, {"theta": theta}), "U"
+        )
+        expected = component.serialize()
+        c = CompiledPhotonicCircuit(4)
+        c.add(component)
+        theta.set(0.6)
+        assert c._circuit_spec == [expected]
+        assert component.serialize() != expected

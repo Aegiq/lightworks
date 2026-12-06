@@ -16,23 +16,28 @@
 Script to store various useful functions for the simulation aspect of the code.
 """
 
-from collections.abc import Iterable
-
 
 def fock_basis(n_modes: int, n_photons: int) -> list[list[int]]:
     """Returns the Fock basis for n photons in N modes."""
-    return list(_sums(n_modes, n_photons))
-
-
-def _sums(length: int, total_sum: int) -> Iterable[list[int]]:
-    if length == 1:
-        yield [
-            total_sum,
+    if n_modes < 1:
+        raise ValueError("Number of modes must be at least 1.")
+    if n_modes == 1:
+        return [[n_photons]]
+    # The basis is built up one mode at a time, where by_total[t] contains all
+    # states with t photons across the modes which have been added so far.
+    last = [[n] for n in range(n_photons + 1)]
+    by_total = [[[t]] for t in range(n_photons + 1)]
+    for _ in range(n_modes - 2):
+        by_total = [
+            [s + last[n] for n in range(t + 1) for s in by_total[t - n]]
+            for t in range(n_photons + 1)
         ]
-    else:
-        for value in range(total_sum + 1):
-            for permutation in _sums(length - 1, total_sum - value):
-                yield [*permutation, value]
+    # Only the target photon number is then required for the final mode
+    return [
+        s + last[n]
+        for n in range(n_photons + 1)
+        for s in by_total[n_photons - n]
+    ]
 
 
 def annotated_state_to_string(state: list[list[int]]) -> str:

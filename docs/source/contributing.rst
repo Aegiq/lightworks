@@ -3,6 +3,22 @@ Contributing
 
 To contribute to Lightworks, please fork the repo and then merge changes back via a pull request to the main branch. Before opening the pull request, all unit tests should be run using `pytest <https://pytest.org/>`_ and these should all pass unless there is good justification otherwise (e.g. the new feature changes core functionality). Additionally, unit tests should be written for all new features to ensure correct functionality of these.
 
+Testing
+-------
+
+Unit tests are written using the `pytest <https://pytest.org/>`_ framework. To run the tests, the following command should be run in the terminal from the project's root directory:
+
+.. code-block:: console
+
+   (.venv) $ pytest
+
+A set of benchmarks are also included, these can be run with:
+
+.. code-block:: console
+
+   (.venv) $ pytest benchmark
+
+
 Code Style
 ----------
 

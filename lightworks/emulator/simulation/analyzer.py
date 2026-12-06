@@ -37,8 +37,9 @@ class AnalyzerRunner(RunnerABC):
 
         data (AnalyzerTask) : The task which is to be executed.
 
-        probability_function (Callable) : Function for calculating probability
-            of transition between an input and output for a given unitary.
+        probability_function (Callable) : Function for calculating the
+            probability of transition between an input and each of a list of
+            outputs for a given unitary.
 
         state_generator (Callable) : A function for generating the basis states
             for a given number of modes and photons.
@@ -49,7 +50,8 @@ class AnalyzerRunner(RunnerABC):
         self,
         data: AnalyzerTask,
         probability_function: Callable[
-            [NDArray[np.complex128], list[int], list[int]], float
+            [NDArray[np.complex128], list[int], list[list[int]]],
+            NDArray[np.float64],
         ],
         state_generator: Callable[[int, int], list[list[int]]],
     ) -> None:
@@ -116,39 +118,32 @@ class AnalyzerRunner(RunnerABC):
         outputs.
         """
         probs = np.zeros((len(full_inputs), len(full_outputs)))
+        unitary = self.data.circuit.U_full
+        loss_modes = self.data.circuit.loss_modes
+        # Stores the possible states of the loss modes by the number of photons
+        # lost, when photon number is preserved these are all empty.
+        loss_states = {0: [[0] * loss_modes]}
         for i, ins in enumerate(full_inputs):
+            # No loss case, find probability of all outputs for the input
+            if not loss_modes:
+                probs[i] = self.probability_function(unitary, ins, full_outputs)
+                continue
+            # Lossy case
             for j, outs in enumerate(full_outputs):
-                # No loss case
-                if not self.data.circuit.loss_modes:
-                    probs[i, j] += self.probability_function(
-                        self.data.circuit.U_full, ins, outs
+                # If n_out < n_in work out all loss mode combinations and find
+                # the total probability across these
+                n_loss = sum(ins) - sum(outs)
+                if n_loss < 0:
+                    raise PhotonNumberError(
+                        "Output photon number larger than input number."
                     )
-                # Lossy case
-                # Photon number preserved
-                elif sum(ins) == sum(outs):
-                    probs[i, j] += self.probability_function(
-                        self.data.circuit.U_full,
-                        ins,
-                        outs + [0] * self.data.circuit.loss_modes,
+                if n_loss not in loss_states:
+                    loss_states[n_loss] = self.state_generator(
+                        loss_modes, n_loss
                     )
-                # Otherwise
-                else:
-                    # If n_out < n_in work out all loss mode combinations
-                    # and find probability of each
-                    n_loss = sum(ins) - sum(outs)
-                    if n_loss < 0:
-                        raise PhotonNumberError(
-                            "Output photon number larger than input number."
-                        )
-                    # Find loss states and find probability of each
-                    loss_states = self.state_generator(
-                        self.data.circuit.loss_modes, n_loss
-                    )
-                    for ls in loss_states:
-                        fs = outs + ls
-                        probs[i, j] += self.probability_function(
-                            self.data.circuit.U_full, ins, fs
-                        )
+                probs[i, j] = self.probability_function(
+                    unitary, ins, [outs + ls for ls in loss_states[n_loss]]
+                ).sum()
 
         return probs
 

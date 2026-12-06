@@ -54,14 +54,14 @@ class FockBackend(EmulatorBackend):
     def run_simulator(self, task: Simulator) -> SimulationResult:
         data = task._generate_task()
         return SimulatorRunner(
-            data, self.probability_amplitude, self.state_generator
+            data, self.probability_amplitudes, self.state_generator
         ).run()
 
     @run.register
     def run_analyzer(self, task: Analyzer) -> SimulationResult:
         data = task._generate_task()
         return AnalyzerRunner(
-            data, self.probability, self.state_generator
+            data, self.probabilities, self.state_generator
         ).run()
 
     @run.register
@@ -113,6 +113,46 @@ class FockBackend(EmulatorBackend):
     ) -> float:
         raise BackendError(
             "Current backend does not implement probability method."
+        )
+
+    def probability_amplitudes(
+        self,
+        unitary: NDArray[np.complex128],
+        input_state: list[int],
+        output_states: list[list[int]],
+    ) -> NDArray[np.complex128]:
+        """
+        Finds the probability amplitude of each of a set of output states for
+        an input state. By default this uses the probability_amplitude method
+        for each output, backends can replace it where a more efficient method
+        of calculating many values is available.
+        """
+        return np.array(
+            [
+                self.probability_amplitude(unitary, input_state, output_state)
+                for output_state in output_states
+            ],
+            dtype=complex,
+        )
+
+    def probabilities(
+        self,
+        unitary: NDArray[np.complex128],
+        input_state: list[int],
+        output_states: list[list[int]],
+    ) -> NDArray[np.float64]:
+        """
+        Finds the probability of each of a set of output states for an input
+        state. By default this uses the probability method for each output,
+        backends can replace it where a more efficient method of calculating
+        many values is available.
+        """
+        return np.array(
+            [
+                self.probability(unitary, input_state, output_state)
+                for output_state in output_states
+            ],
+            dtype=float,
         )
 
     def full_probability_distribution(

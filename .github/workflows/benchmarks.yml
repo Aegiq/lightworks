@@ -45,7 +45,9 @@ jobs:
           (cd base && uv sync)
           (cd head && uv sync)
 
-      # Alternate between refs so any slow period on the runner affects both
+      # Alternate between refs so any slow period on the runner affects both.
+      # Warmup is set here so that both refs are measured in the same way,
+      # regardless of the pytest options in their own pyproject.toml.
       - name: Run benchmarks
         run: |
           mkdir results
@@ -53,6 +55,7 @@ jobs:
             for ref in base head; do
               echo "::group::$ref run $i"
               (cd "$ref" && uv run --no-sync pytest benchmark -q \
+                --benchmark-warmup=on --benchmark-warmup-iterations=10 \
                 --benchmark-json="$GITHUB_WORKSPACE/results/$ref-$i.json")
               echo "::endgroup::"
             done
