@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import gc
 from math import comb
 
 import numpy as np
@@ -444,6 +445,34 @@ class TestSlos:
         assert set(p1) == set(p2)
         for state, prob in p1.items():
             assert p2[state] == pytest.approx(prob)
+
+    def test_many_photons_per_mode(self):
+        """
+        Checks the amplitude is correct when the product of the factorials of
+        the input photon numbers is too large for a 64-bit integer.
+        """
+        r = SLOSBackend().calculate(np.identity(2), State([13, 13]))
+        assert r[13, 13] == pytest.approx(1)
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_garbage_collection_restored(self, enabled):
+        """
+        Checks whether garbage collection is enabled is unchanged after a
+        probability distribution is calculated.
+        """
+        circuit = CompiledPhotonicCircuit(4)
+        circuit.add(UnitaryMatrix(0, random_unitary(4, seed=33), ""))
+        initial = gc.isenabled()
+        try:
+            if not enabled:
+                gc.disable()
+            SLOSBackend().full_probability_distribution(
+                circuit, State([1, 0, 1, 0])
+            )
+            assert gc.isenabled() == enabled
+        finally:
+            if initial:
+                gc.enable()
 
 
 class TestFockBackend:
