@@ -43,7 +43,7 @@ Simulators:
 
 from .backends import Backend
 from .components import Detector, Source
-from .utils.exceptions import *  # ruff: ignore[undefined-local-with-import-star]
+from .utils.exceptions import *  # ruff: ignore[star-import]
 
 __all__ = [
     "Backend",

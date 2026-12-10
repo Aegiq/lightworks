@@ -61,7 +61,7 @@ from .sdk.utils import (
     random_permutation,
     random_unitary,
 )
-from .sdk.utils.exceptions import *  # ruff: ignore[undefined-local-with-import-star]
+from .sdk.utils.exceptions import *  # ruff: ignore[star-import]
 from .sdk.visualisation import display
 
 # Import optional modules as available

@@ -22,7 +22,7 @@ from math import log10
 from lightworks.sdk.state import State
 
 
-class convert:  # ruff: ignore[invalid-class-name]
+class convert:  # ruff: ignore[non-camel-case-class-name]
     """
     Contains a range of functions for converting/mapping between quantities.
     """
@@ -96,7 +96,7 @@ class convert:  # ruff: ignore[invalid-class-name]
         new_state = []
         for s in state:
             if s in {"0", "1"}:  # Support string values
-                s = int(s)  # ruff: ignore[redefined-loop-name]
+                s = int(s)  # ruff: ignore[redefined-for-or-with-target]
             if s not in {0, 1}:
                 raise ValueError(
                     "Elements of a qubit state can only take integer values 0 "

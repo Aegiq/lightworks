@@ -69,7 +69,7 @@ class ParameterDictError(LightworksError):
     """
 
 
-class DecompositionUnsuccessful(LightworksError):  # ruff: ignore[error-suffix-on-exception-name]
+class DecompositionUnsuccessful(LightworksError):  # ruff: ignore[exception-class-without-error-suffix]
     """
     For situations in which a unitary decomposition procedure is unsuccessful.
     """

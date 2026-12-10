@@ -154,24 +154,24 @@ ignore = [
     "undocumented-magic-method",
     "undocumented-public-init",
     "unnecessary-multiline-docstring",
-    "missing-blank-line-after-summary",
-    "multi-line-summary-first-line",
-    "blank-lines-between-header-and-content",
-    "missing-terminal-punctuation",
+    "incorrect-blank-line-after-docstring-summary",
+    "multiline-docstring-summary-on-separate-line",
+    "extra-blank-line-before-docstring-section-content",
+    "docstring-summary-without-terminal-punctuation",
     "property-docstring-starts-with-verb",
-    "docstring-missing-returns",
-    "docstring-missing-yields",
-    "docstring-missing-exception",
-    "raw-string-in-exception",
+    "missing-docstring-returns-section",
+    "missing-docstring-yields-section",
+    "undocumented-raised-exception",
+    "string-literal-in-exception",
     "pytest-fixture-autouse",
     "pytest-raises-too-broad",
     "too-many-nested-blocks",
     "magic-value-comparison",
-    "no-self-use",
+    "unused-self",
     "non-empty-init-module",
     "suspicious-non-cryptographic-random-usage",
     "private-member-access",
-    "raise-vanilla-args",
+    "raise-exception-with-message",
 ]
 
 [tool.ruff.format]
@@ -181,8 +181,8 @@ skip-magic-trailing-comma = false
 line-ending = "auto"
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["PERF", "ANN", "assert", "import-private-name", "private-member-access", "docstring-missing-returns"]
-"benchmark/*" = ["PERF", "ANN", "assert", "import-private-name", "private-member-access", "docstring-missing-returns"]
+"tests/*" = ["PERF", "ANN", "assert", "import-private-name", "private-member-access", "missing-docstring-returns-section"]
+"benchmark/*" = ["PERF", "ANN", "assert", "import-private-name", "private-member-access", "missing-docstring-returns-section"]
 "docs/*" = ["ANN", "zip-without-explicit-strict", "missing-copyright-notice", "D", "lambda-assignment", "print"]
 "docs/source/conf.py" = ["implicit-namespace-package"]
 "docs/source/tutorials/qubit.ipynb" = ["module-import-not-at-top-of-file"]

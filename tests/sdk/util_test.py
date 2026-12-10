@@ -420,7 +420,7 @@ class TestPostSelection:
         "post_select",
         [
             PostSelection(),
-            PostSelectionFunction(lambda s: True),  # ruff: ignore[unused-lambda-argument]
+            PostSelectionFunction(lambda s: True),  # ruff: ignore[unused-lambda-parameter]
             DefaultPostSelection(),
         ],
     )

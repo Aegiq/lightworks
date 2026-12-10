@@ -176,9 +176,9 @@ class SamplerRunner(RunnerABC):
             self.data.random_seed,
         )
 
-    def _sample_N_inputs(  # ruff: ignore[invalid-function-name]
+    def _sample_N_inputs(  # ruff: ignore[non-lowercase-function-name]
         self,
-        N: int,  # ruff: ignore[invalid-argument-name]
+        N: int,  # ruff: ignore[non-lowercase-parameter-name]
         post_select: PostSelectionType,
         min_detection: int = 0,
         seed: int | None = None,
@@ -274,9 +274,9 @@ class SamplerRunner(RunnerABC):
                         )
         return SamplingResult(counted, self.data.input_state)
 
-    def _sample_N_outputs(  # ruff: ignore[invalid-function-name]
+    def _sample_N_outputs(  # ruff: ignore[non-lowercase-function-name]
         self,
-        N: int,  # ruff: ignore[invalid-argument-name]
+        N: int,  # ruff: ignore[non-lowercase-parameter-name]
         post_select: PostSelectionType,
         min_detection: int = 0,
         seed: int | None = None,

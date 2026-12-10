@@ -188,7 +188,7 @@ class DrawCircuitMPL:
         )
 
     @multimethod
-    def _add(self, spec: Any) -> None:  # ruff: ignore[unused-method-argument]
+    def _add(self, spec: Any) -> None:  # ruff: ignore[unused-method-parameter]
         """
         Catch all for any components which may not have been implemented.
         """

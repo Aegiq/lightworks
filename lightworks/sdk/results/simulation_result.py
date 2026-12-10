@@ -300,7 +300,7 @@ class SimulationResult(Result[State, dict[State, float | complex]]):
                 if self.result_type == "counts":
                     to_print += str(ostate) + " : " + str(p) + ", "
                 else:
-                    p = np.round(p, rounding)  # ruff: ignore[redefined-loop-name]
+                    p = np.round(p, rounding)  # ruff: ignore[redefined-for-or-with-target]
                     if abs(p.real) > 0 or abs(p.imag) > 0:
                         to_print += str(p) + "*" + str(ostate) + " + "
             to_print = to_print[:-2]

@@ -23,7 +23,7 @@ from lightworks.__settings import settings
 
 
 def check_unitary(
-    U: NDArray[np.complex128],  # ruff: ignore[invalid-argument-name]
+    U: NDArray[np.complex128],  # ruff: ignore[non-lowercase-parameter-name]
     precision: float | None = None,
 ) -> bool:
     """

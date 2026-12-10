@@ -313,7 +313,7 @@ class Group(Component):
     mode_2: int
     heralds: "HeraldData"
 
-    def get_unitary(self, n_modes: int) -> None:  # type: ignore[override] # ruff: ignore[unused-method-argument]
+    def get_unitary(self, n_modes: int) -> None:  # type: ignore[override] # ruff: ignore[unused-method-parameter]
         return None
 
     def serialize(self) -> NoReturn:
