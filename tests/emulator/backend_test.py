@@ -33,6 +33,7 @@ from lightworks.emulator.backends import (
     PermanentBackend,
     SLOSBackend,
 )
+from lightworks.emulator.utils.distribution import ArrayDistribution
 from lightworks.emulator.utils.state import fock_basis, fock_basis_array
 from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
 from lightworks.sdk.circuit.photonic_components import Loss, UnitaryMatrix
@@ -47,6 +48,24 @@ class SinglePairBackend(PermanentBackend):
 
     probabilities = FockBackend.probabilities
     probability_amplitudes = FockBackend.probability_amplitudes
+
+
+FIXED_DISTRIBUTION = {State([1, 0, 0]): 0.25, State([0, 0, 1]): 0.75}
+
+
+def fixed_backend(parent):
+    """
+    Creates a version of the provided backend which always returns the same
+    full probability distribution.
+    """
+
+    class FixedBackend(parent):
+        def full_probability_distribution(
+            self, _circuit: CompiledPhotonicCircuit, _input_state: State
+        ) -> dict[State, float]:
+            return FIXED_DISTRIBUTION
+
+    return FixedBackend
 
 
 class TestBackend:
@@ -559,6 +578,37 @@ class TestFockBackend:
         # Get data and check if it matches the cache
         results = backend._check_cache(sampler._generate_task())
         assert results is not None
+
+    @pytest.mark.parametrize("parent", [PermanentBackend, SLOSBackend])
+    def test_sampler_uses_replaced_distribution(self, parent):
+        """
+        Checks a Sampler uses the full_probability_distribution method of a
+        backend when this is replaced in a subclass of an existing backend.
+        """
+        sampler = Sampler(Unitary(random_unitary(3)), State([1, 0, 0]), 500)
+        results = fixed_backend(parent)().run(sampler)
+        assert list(sampler.probability_distribution.items()) == list(
+            FIXED_DISTRIBUTION.items()
+        )
+        assert set(results) <= set(FIXED_DISTRIBUTION)
+        assert sum(results.values()) == 500
+
+    @pytest.mark.parametrize("parent", [PermanentBackend, SLOSBackend])
+    def test_sampler_uses_replaced_arrays(self, parent):
+        """
+        Checks a Sampler uses the _probability_arrays method of a backend when
+        this is replaced after full_probability_distribution.
+        """
+
+        class ArrayBackend(fixed_backend(parent)):
+            def _probability_arrays(
+                self, _circuit: CompiledPhotonicCircuit, _input_state: State
+            ) -> ArrayDistribution:
+                return ArrayDistribution(np.array([[0, 1, 0]]), np.ones(1))
+
+        sampler = Sampler(Unitary(random_unitary(3)), State([1, 0, 0]), 500)
+        results = ArrayBackend().run(sampler)
+        assert dict(results) == {State([0, 1, 0]): 500}
 
     def test_default_probabilities(self):
         """

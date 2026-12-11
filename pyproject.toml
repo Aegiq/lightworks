@@ -57,7 +57,7 @@ dev = [
     "pytest-rerunfailures",
     "pytest-cov",
     "pytest-benchmark>=5.3.1",
-    "ruff>=0.16.0",
+    "ruff>=0.17.7",
     "mypy>=2.1.0",
     "ipykernel",
 ]

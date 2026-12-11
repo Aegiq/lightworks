@@ -13,6 +13,7 @@
 # limitations under the License.
 
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -68,7 +69,7 @@ class FockBackend(EmulatorBackend):
     def run_sampler(self, task: Sampler) -> SamplingResult:
         data = task._generate_task()
         runner = SamplerRunner(
-            data, self.full_probability_distribution, self._probability_arrays
+            data, self.full_probability_distribution, self._array_function()
         )
         cached_results = self._check_cache(data)
         if cached_results is not None:
@@ -175,3 +176,19 @@ class FockBackend(EmulatorBackend):
             self.full_probability_distribution(circuit, input_state),
             circuit.n_modes,
         )
+
+    def _array_function(
+        self,
+    ) -> Callable[[CompiledPhotonicCircuit, State], ArrayDistribution] | None:
+        """
+        Returns the method for finding a probability distribution as arrays,
+        or None when a subclass has replaced full_probability_distribution
+        without also replacing _probability_arrays, as the distribution then
+        needs to be converted from that of full_probability_distribution.
+        """
+        for cls in type(self).__mro__:
+            if "_probability_arrays" in vars(cls):
+                break
+            if "full_probability_distribution" in vars(cls):
+                return None
+        return self._probability_arrays

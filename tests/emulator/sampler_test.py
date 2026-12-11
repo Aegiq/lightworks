@@ -786,6 +786,27 @@ def reference_output_samples(sampler, post_select, n_samples, seed):
     return expected
 
 
+def input_mode_runner(states, probs, n_samples, seed):
+    """
+    Creates a SamplerRunner in input sampling mode which uses the provided
+    states and probabilities as its distribution.
+    """
+    sampler = Sampler(
+        Unitary(random_unitary(3)),
+        State([1, 1, 0]),
+        n_samples,
+        random_seed=seed,
+        sampling_mode="input",
+    )
+    runner = SamplerRunner(
+        sampler._generate_task(),
+        PermanentBackend().full_probability_distribution,
+    )
+    runner.distribution_calculator()
+    runner.distribution = ArrayDistribution(np.array(states), probs)
+    return runner
+
+
 class TestSamplerDistributionProcessing:
     """
     Unit tests to check the processing of probability distributions by the
@@ -996,3 +1017,34 @@ class TestSamplerDistributionProcessing:
             runner.distribution_calculator()
             results.append(runner.run())
         assert list(results[0].items()) == list(results[1].items())
+
+    def test_input_mode_renormalisation(self):
+        """
+        Checks a distribution which is slightly away from normalisation is
+        re-normalised when sampling in input mode, and that the samples are
+        those expected from the normalised distribution.
+        """
+        states = [[2, 0, 0], [1, 1, 0], [0, 1, 1]]
+        probs = np.array([0.3, 0.5, 0.199])
+        runner = input_mode_runner(states, probs, 2000, 5)
+        results = runner.run()
+        normalised = probs / sequential_sum(probs)
+        assert runner.distribution.states.tolist() == states
+        assert runner.distribution.probabilities.tolist() == normalised.tolist()
+        samples = np.random.default_rng(5).choice(3, p=normalised, size=2000)
+        expected = {}
+        for i in samples:
+            state = State(states[i])
+            expected[state] = expected.get(state, 0) + 1
+        assert list(results.items()) == list(expected.items())
+
+    def test_input_mode_normalisation_error(self):
+        """
+        Checks an error is raised when sampling in input mode from a
+        distribution which is far from normalisation.
+        """
+        runner = input_mode_runner(
+            [[2, 0, 0], [1, 1, 0], [0, 1, 1]], np.array([0.3, 0.5, 0.1]), 100, 5
+        )
+        with pytest.raises(ValueError, match="normalisation"):
+            runner.run()

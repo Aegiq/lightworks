@@ -48,7 +48,8 @@ import numpy as np
 from numba import prange
 from numpy.typing import NDArray
 
-from .jit import jit, max_threads, thread_limit
+from .jit import jit as _jit
+from .jit import max_threads, thread_limit
 
 # The number of states found by each thread at a time in parallel calculations.
 CHUNK_SIZE = 2**12
@@ -200,7 +201,7 @@ def _offsets(counts: NDArray[np.int64]) -> NDArray[np.int64]:
     return offsets
 
 
-@jit()
+@_jit()
 def _unrank(
     index: int,
     n_photons: int,
@@ -220,7 +221,7 @@ def _unrank(
     state[n_modes - 1] = remaining
 
 
-@jit()
+@_jit()
 def _advance(state: NDArray[np.int64]) -> int:
     """
     Changes state to the next state in the ordering, returning the first mode
@@ -237,7 +238,7 @@ def _advance(state: NDArray[np.int64]) -> int:
     return mode
 
 
-@jit()
+@_jit()
 def _advance_occupied(
     state: NDArray[np.int64], occupied: NDArray[np.int64], n_occupied: int
 ) -> int:
@@ -261,7 +262,7 @@ def _advance_occupied(
     return n_occupied + 1
 
 
-@jit()
+@_jit()
 def _add_photon(
     previous: NDArray[np.complex128],
     column_re: NDArray[np.float64],
@@ -312,7 +313,7 @@ def _add_photon(
             n_occupied = _advance_occupied(state, occupied, n_occupied)
 
 
-@jit()
+@_jit()
 def _amplitudes_serial(
     columns_re: NDArray[np.float64],
     columns_im: NDArray[np.float64],
@@ -342,7 +343,7 @@ def _amplitudes_serial(
     return amplitudes
 
 
-@jit(parallel=True)
+@_jit(parallel=True)
 def _amplitudes_parallel(
     columns_re: NDArray[np.float64],
     columns_im: NDArray[np.float64],
@@ -378,7 +379,7 @@ def _amplitudes_parallel(
     return amplitudes
 
 
-@jit()
+@_jit()
 def _fill_states(states: NDArray[np.int64], n_photons: int) -> None:
     """Sets the rows of states to each state of n_photons in order."""
     n_states, n_modes = states.shape
@@ -390,7 +391,7 @@ def _fill_states(states: NDArray[np.int64], n_photons: int) -> None:
             _advance(state)
 
 
-@jit()
+@_jit()
 def _count_groups(
     probabilities: NDArray[np.float64],
     n_modes: int,
@@ -416,7 +417,7 @@ def _count_groups(
     return n_groups
 
 
-@jit()
+@_jit()
 def _fill_groups(
     probabilities: NDArray[np.float64],
     n_modes: int,
