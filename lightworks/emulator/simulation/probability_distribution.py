@@ -15,9 +15,15 @@
 from collections.abc import Callable
 from operator import add
 
+import numpy as np
 from multimethod import multimethod
 
 from lightworks.emulator.state import AnnotatedState
+from lightworks.emulator.utils.distribution import (
+    ArrayDistribution,
+    combine_states,
+    sequential_sum,
+)
 from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
 from lightworks.sdk.state import State
 
@@ -27,9 +33,9 @@ def pdist_calc(
     circuit: CompiledPhotonicCircuit,
     inputs: dict[State, int | float],
     probability_func: Callable[
-        [CompiledPhotonicCircuit, State], dict[State, float]
+        [CompiledPhotonicCircuit, State], ArrayDistribution
     ],
-) -> dict[State, float]:
+) -> ArrayDistribution:
     """
     Calculate the output state probability distribution for cases where
     inputs are state objects. This is the case when the source is perfect
@@ -44,33 +50,43 @@ def pdist_calc(
             probabilities.
 
         probability_func (Callable) : A method for calculation of a probability
-            distribution, given a circuit and input state.
+            distribution as arrays, given a circuit and input state.
 
     Returns:
 
-        dict : The calculated output probability distribution.
+        ArrayDistribution : The calculated output probability distribution,
+            with states in the order they are first found.
 
     """
-    pdist: dict[State, float] = {}
-    # Loop over each possible input
+    sub_dists = []
     for istate, prob in inputs.items():
-        # Calculate sub distribution
         sub_dist = probability_func(circuit, istate)
-        if not pdist:
-            if prob == 1:
-                pdist = sub_dist
-            else:
-                pdist = {s: p * prob for s, p in sub_dist.items()}
-        else:
-            for s, p in sub_dist.items():
-                if s in pdist:
-                    pdist[s] += p * prob
-                else:
-                    pdist[s] = p * prob
-    # Calculate zero photon state probability afterwards
-    total_prob = sum(pdist.values())
+        probs = sub_dist.probabilities
+        sub_dists.append(
+            (sub_dist.states, probs if prob == 1 else probs * prob)
+        )
+    if len(sub_dists) == 1:
+        pdist = ArrayDistribution(*sub_dists[0])
+    else:
+        # Outputs found from more than one input are combined
+        pdist = combine_states(
+            np.concatenate([s for s, _ in sub_dists]),
+            np.concatenate([p for _, p in sub_dists]),
+        )
+    # Calculate zero photon state probability afterwards, replacing any
+    # existing value with the probability not assigned to other states
+    total_prob = sequential_sum(pdist.probabilities)
     if total_prob < 1 and circuit.loss_modes > 0:
-        pdist[State([0] * circuit.n_modes)] = 1 - total_prob
+        states, probs = pdist.states, pdist.probabilities.copy()
+        zero = np.flatnonzero(~states.any(axis=1))
+        if len(zero):
+            probs[zero[0]] = 1 - sequential_sum(np.delete(probs, zero[0]))
+        else:
+            states = np.concatenate(
+                [states, np.zeros((1, circuit.n_modes), dtype=states.dtype)]
+            )
+            probs = np.append(probs, 1 - total_prob)
+        pdist = ArrayDistribution(states, probs)
 
     return pdist
 
@@ -80,9 +96,9 @@ def annotated_state_pdist_calc(
     circuit: CompiledPhotonicCircuit,
     inputs: dict[AnnotatedState, int | float],
     probability_func: Callable[
-        [CompiledPhotonicCircuit, State], dict[State, float]
+        [CompiledPhotonicCircuit, State], ArrayDistribution
     ],
-) -> dict[State, float]:
+) -> ArrayDistribution:
     """
     Perform output state probability distribution calculation using complex
     annotated states, with imperfect purity and/or indistinguishability.
@@ -96,11 +112,11 @@ def annotated_state_pdist_calc(
                         probabilities.
 
         probability_func (Callable) : A method for calculation of a probability
-            distribution, given a circuit and input state.
+            distribution as arrays, given a circuit and input state.
 
     Returns:
 
-        dict : The calculated output probability distribution.
+        ArrayDistribution : The calculated output probability distribution.
 
     """
     # Determine the input state combinations given the labels
@@ -131,9 +147,13 @@ def annotated_state_pdist_calc(
     for in_state in unique_inputs:
         # Calculate sub distribution and store
         sub_dist = probability_func(circuit, in_state)
-        unique_results[in_state[: circuit.n_modes]] = [
-            (tuple(s), p) for s, p in sub_dist.items()
-        ]
+        unique_results[in_state[: circuit.n_modes]] = list(
+            zip(
+                map(tuple, sub_dist.states.tolist()),
+                sub_dist.probabilities,
+                strict=True,
+            )
+        )
 
     # Then combine the results above to work out the true output
     # probability for the inputs.
@@ -163,4 +183,8 @@ def annotated_state_pdist_calc(
                 stats_dict[ostate] = ip * op
             else:
                 stats_dict[ostate] += ip * op
-    return {State(list(s)): p for s, p in stats_dict.items()}
+    out_states = np.array(list(stats_dict), dtype=np.int64).reshape(
+        len(stats_dict), circuit.n_modes
+    )
+    probs = np.fromiter(stats_dict.values(), dtype=float, count=len(stats_dict))
+    return ArrayDistribution(out_states, probs)

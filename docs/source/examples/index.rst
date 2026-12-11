@@ -15,6 +15,7 @@ Introductory Examples
     single_photon_demo
     multi_photon_sampling
     bell_state_generator
+    multi_threading
 
 Qubit Examples
 --------------

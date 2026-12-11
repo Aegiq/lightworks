@@ -15,8 +15,14 @@
 from collections.abc import Callable
 
 import numpy as np
+from numpy.typing import NDArray
 
 from lightworks.emulator.components import Detector, Source
+from lightworks.emulator.utils.distribution import (
+    ArrayDistribution,
+    combine_states,
+    sequential_sum,
+)
 from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
 from lightworks.sdk.results import SamplingResult
 from lightworks.sdk.state import State
@@ -28,6 +34,7 @@ from lightworks.sdk.utils.heralding import (
 )
 from lightworks.sdk.utils.post_selection import (
     DefaultPostSelection,
+    PostSelection,
     PostSelectionType,
 )
 from lightworks.sdk.utils.random import process_random_seed
@@ -48,6 +55,11 @@ class SamplerRunner(RunnerABC):
         pdist_function (Callable) : Function for calculating probability
             distributions for a provided unitary & input.
 
+        array_function (Callable | None, optional) : Function for calculating
+            probability distributions as arrays for a provided unitary & input.
+            If not provided then the distributions from pdist_function are
+            converted to arrays.
+
     Attributes:
 
         source (Source) : The in-use Source object. If the source in the data
@@ -66,6 +78,10 @@ class SamplerRunner(RunnerABC):
         pdist_function: Callable[
             [CompiledPhotonicCircuit, State], dict[State, float]
         ],
+        array_function: Callable[
+            [CompiledPhotonicCircuit, State], ArrayDistribution
+        ]
+        | None = None,
     ) -> None:
         self.data = data
         self.source = Source() if self.data.source is None else self.data.source
@@ -73,8 +89,13 @@ class SamplerRunner(RunnerABC):
             Detector() if self.data.detector is None else self.data.detector
         )
         self.pdist_function = pdist_function
+        self.array_function = (
+            self._arrays_from_pdist
+            if array_function is None
+            else array_function
+        )
 
-    def distribution_calculator(self) -> dict[State, float]:
+    def distribution_calculator(self) -> ArrayDistribution:
         """
         Calculates the output probability distribution for the provided
         configuration. This needs to be done before sampling.
@@ -92,15 +113,29 @@ class SamplerRunner(RunnerABC):
         # Then build with source
         all_inputs = self.source._build_statistics(input_state)
         # And find probability distribution
-        pdist = pdist_calc(self.data.circuit, all_inputs, self.pdist_function)
+        pdist = pdist_calc(self.data.circuit, all_inputs, self.array_function)
         # Special case to catch an empty distribution
-        if not pdist:
-            pdist = {State([0] * self.data.circuit.n_modes): 1}
+        if not len(pdist):
+            pdist = ArrayDistribution(
+                np.zeros((1, self.data.circuit.n_modes), dtype=np.int64),
+                np.ones(1),
+            )
         # Assign calculated distribution to attribute
-        self.probability_distribution = pdist
+        self.distribution = pdist
         herald_modes = list(self.data.circuit.heralds.output.keys())
         self.herald_cache = _HeraldCache(herald_modes)
         return pdist
+
+    def _arrays_from_pdist(
+        self, circuit: CompiledPhotonicCircuit, input_state: State
+    ) -> ArrayDistribution:
+        """
+        Finds the probability distribution for an input with pdist_function,
+        and converts this to arrays.
+        """
+        return ArrayDistribution.from_dict(
+            self.pdist_function(circuit, input_state), circuit.n_modes
+        )
 
     def run(self) -> SamplingResult:
         """
@@ -112,7 +147,7 @@ class SamplerRunner(RunnerABC):
                 states and the number of counts for each one.
 
         """
-        if not hasattr(self, "probability_distribution"):
+        if not hasattr(self, "distribution"):
             raise RuntimeError(
                 "Probability distribution has not been calculated. This likely "
                 "results from an error in Lightworks."
@@ -141,9 +176,9 @@ class SamplerRunner(RunnerABC):
             self.data.random_seed,
         )
 
-    def _sample_N_inputs(  # ruff: ignore[invalid-function-name]
+    def _sample_N_inputs(  # ruff: ignore[non-lowercase-function-name]
         self,
-        N: int,  # ruff: ignore[invalid-argument-name]
+        N: int,  # ruff: ignore[non-lowercase-parameter-name]
         post_select: PostSelectionType,
         min_detection: int = 0,
         seed: int | None = None,
@@ -178,26 +213,27 @@ class SamplerRunner(RunnerABC):
                 states and the number of counts for each one.
 
         """
+        dist = self.distribution
         try:
-            samples = self._gen_samples_from_dist(
-                self.probability_distribution, N, seed, normalize=False
+            samples = self._gen_samples_from_arrays(
+                dist, N, seed, normalize=False
             )
         # Sometimes the probability distribution will not quite be normalized,
         # in this case try to re-normalize it.
         except ValueError as e:
-            total_p = sum(self.probability_distribution.values())
+            total_p = sequential_sum(dist.probabilities)
             if abs(total_p - 1) > 0.01:
                 msg = (
                     "Probability distribution significantly deviated from "
                     f"required normalisation ({total_p})."
                 )
                 raise ValueError(msg) from e
-            samples = self._gen_samples_from_dist(
-                self.probability_distribution, N, seed, normalize=True
+            samples = self._gen_samples_from_arrays(
+                dist, N, seed, normalize=True
             )
-            self.probability_distribution = {
-                k: v / total_p for k, v in self.probability_distribution.items()
-            }
+            self.distribution = ArrayDistribution(
+                dist.states, dist.probabilities / total_p
+            )
         counted: dict[State, int] = {}
         # Get heralds and pre-calculate items
         heralds = self.data.circuit.heralds.output
@@ -238,9 +274,9 @@ class SamplerRunner(RunnerABC):
                         )
         return SamplingResult(counted, self.data.input_state)
 
-    def _sample_N_outputs(  # ruff: ignore[invalid-function-name]
+    def _sample_N_outputs(  # ruff: ignore[non-lowercase-function-name]
         self,
-        N: int,  # ruff: ignore[invalid-argument-name]
+        N: int,  # ruff: ignore[non-lowercase-parameter-name]
         post_select: PostSelectionType,
         min_detection: int = 0,
         seed: int | None = None,
@@ -273,7 +309,6 @@ class SamplerRunner(RunnerABC):
                 states and the number of counts for each one.
 
         """
-        pdist = self.probability_distribution
         if self.detector.p_dark > 0 or self.detector.efficiency < 1:
             raise SamplerError(
                 "To use detector dark counts or sub-unity detector efficiency "
@@ -290,40 +325,45 @@ class SamplerRunner(RunnerABC):
                 "Non photon number resolving detectors cannot be used when"
                 "a heralded mode has more than 1 photon."
             )
-        herald_items = list(heralds.items())
-        # Convert distribution using provided data
-        new_dist: dict[State, float] = {}
-        for s, p in pdist.items():
-            # Apply threshold detection
-            if not self.detector.photon_counting:
-                s = State([min(i, 1) for i in s])  # ruff: ignore[redefined-loop-name]
-            # Check heralds
-            for m, n in herald_items:
-                if s[m] != n:
-                    break
-            else:
-                # Then remove herald modes
-                herald_state = self.herald_cache[s] if heralds else s
-                # Check state meets min detection and post-selection criteria
-                # across remaining modes
-                if (
-                    herald_state.n_photons >= min_detection
-                    and post_select.validate(herald_state)
-                ):
-                    if herald_state in new_dist:
-                        new_dist[herald_state] += p
-                    else:
-                        new_dist[herald_state] = p
-        pdist = new_dist
+        states = self.distribution.states
+        probs = self.distribution.probabilities
+        # Apply threshold detection
+        if not self.detector.photon_counting:
+            states = np.minimum(states, 1)
+        # Remove states which don't meet the herald requirements, and then
+        # remove the herald modes
+        if heralds:
+            matches = np.ones(len(states), dtype=bool)
+            for m, n in heralds.items():
+                matches &= states[:, m] == n
+            herald_modes = set(heralds)
+            kept_modes = [
+                i for i in range(states.shape[1]) if i not in herald_modes
+            ]
+            states = states[matches][:, kept_modes]
+            probs = probs[matches]
+        # Combine any states which have become equivalent with threshold
+        # detection
+        if not self.detector.photon_counting:
+            pdist = combine_states(states, probs)
+        else:
+            pdist = ArrayDistribution(states, probs)
+        # Check states meet min detection and post-selection criteria across
+        # remaining modes
+        valid = _post_selection_mask(pdist.states, post_select, min_detection)
+        if valid is not None:
+            pdist = ArrayDistribution(
+                pdist.states[valid], pdist.probabilities[valid]
+            )
         # Check some states are found
-        if not pdist:
+        if not len(pdist):
             raise SamplerError(
                 "No output states compatible with provided post-selection/"
                 "min-detection criteria."
             )
         # Then generate samples and return
         return SamplingResult(
-            self._gen_samples_from_dist(pdist, N, seed, normalize=True),
+            self._gen_samples_from_arrays(pdist, N, seed, normalize=True),
             self.data.input_state,
         )
 
@@ -338,25 +378,89 @@ class SamplerRunner(RunnerABC):
         Takes a computed probability distribution and generates the request
         number of samples, returning this as a dictionary of states and counts.
         """
-        # Re-normalise distribution probabilities
         states = list(distribution)
         probs = np.array(list(distribution.values()), dtype=float)
-        if normalize:
-            probs /= sum(probs)
-        # Generate N random samples and then process and count output states
-        rng = np.random.default_rng(process_random_seed(seed))
-        samples = rng.choice(len(states), p=probs, size=n_samples)
-        # Count states and find where each was first sampled, as the results
-        # are returned in this order
-        counts = np.bincount(samples, minlength=len(states))
-        first = np.full(len(states), n_samples)
-        np.minimum.at(first, samples, np.arange(n_samples))
-        sampled = np.flatnonzero(counts)
-        order = sampled[np.argsort(first[sampled])]
+        order, counts = _sample_counts(probs, n_samples, seed, normalize)
         return {
-            states[i]: c
-            for i, c in zip(order.tolist(), counts[order].tolist(), strict=True)
+            states[i]: c for i, c in zip(order.tolist(), counts, strict=True)
         }
+
+    def _gen_samples_from_arrays(
+        self,
+        distribution: ArrayDistribution,
+        n_samples: int,
+        seed: int | None,
+        normalize: bool = False,
+    ) -> dict[State, int]:
+        """
+        Generates the requested number of samples from a distribution stored as
+        arrays, returning a dictionary of the sampled states and their counts.
+        States are only created for those which are sampled.
+        """
+        order, counts = _sample_counts(
+            distribution.probabilities, n_samples, seed, normalize
+        )
+        return dict(zip(distribution.sample_states(order), counts, strict=True))
+
+
+def _sample_counts(
+    probs: NDArray[np.float64],
+    n_samples: int,
+    seed: int | None,
+    normalize: bool,
+) -> tuple[NDArray[np.intp], list[int]]:
+    """
+    Randomly samples positions from a set of probabilities, returning each
+    position sampled, in the order they are first sampled, and the number of
+    times each was sampled.
+    """
+    # Re-normalise distribution probabilities
+    if normalize:
+        probs = np.divide(probs, sequential_sum(probs))
+    # Generate N random samples and then count each output
+    rng = np.random.default_rng(process_random_seed(seed))
+    samples = rng.choice(len(probs), p=probs, size=n_samples)
+    # Count states and find where each was first sampled, as the results are
+    # returned in this order
+    counts = np.bincount(samples, minlength=len(probs))
+    first = np.full(len(probs), n_samples)
+    np.minimum.at(first, samples, np.arange(n_samples))
+    sampled = np.flatnonzero(counts)
+    order = sampled[np.argsort(first[sampled])]
+    return order, counts[order].tolist()
+
+
+def _post_selection_mask(
+    states: NDArray[np.integer],
+    post_select: PostSelectionType,
+    min_detection: int,
+) -> NDArray[np.bool_] | None:
+    """
+    Finds which states meet the min detection and post-selection criteria,
+    returning None if all states are valid. Post-selection rules are checked
+    across all states at once, and otherwise post-selection is applied to each
+    state that meets the min detection criteria.
+    """
+    valid = None
+    if min_detection > 0:
+        valid = states.sum(axis=1, dtype=np.int64) >= min_detection
+    if type(post_select) is DefaultPostSelection:
+        return valid
+    if valid is None:
+        valid = np.ones(len(states), dtype=bool)
+    if type(post_select) is PostSelection:
+        for rule in post_select.rules:
+            totals = states[:, list(rule.modes)].sum(axis=1, dtype=np.int64)
+            valid &= np.isin(totals, rule.n_photons)
+        return valid
+    to_check = np.flatnonzero(valid)
+    for i, state in zip(
+        to_check.tolist(),
+        states[to_check].astype(np.int64).tolist(),
+        strict=True,
+    ):
+        valid[i] = post_select.validate(State(state))
+    return valid
 
 
 class _HeraldCache:

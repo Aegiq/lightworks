@@ -101,7 +101,9 @@ class Sampler(Task):
         self.min_detection = min_detection
         self.random_seed = random_seed
         self.sampling_mode = sampling_mode
-        self._probability_distribution: ProbabilityDistribution
+        self._probability_distribution: (
+            ProbabilityDistribution | Callable[[], dict[State, float]]
+        )
 
     @property
     def circuit(self) -> PhotonicCircuit:
@@ -242,6 +244,14 @@ class Sampler(Task):
             raise SamplerError(
                 "Probability distribution must be calculated by first running "
                 "the Sampler on a backend."
+            )
+        # Backends may provide a function to create the distribution when first
+        # requested
+        if not isinstance(
+            self._probability_distribution, ProbabilityDistribution
+        ):
+            self._probability_distribution = ProbabilityDistribution(
+                self._probability_distribution()
             )
         return self._probability_distribution
 

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# ruff: file-ignore[invalid-function-name, unsorted-imports]
+# ruff: file-ignore[non-lowercase-function-name, unsorted-imports]
 
 import numpy as np
 import pytest

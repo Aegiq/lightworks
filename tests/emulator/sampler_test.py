@@ -30,6 +30,14 @@ from lightworks import (
 from lightworks.emulator import Backend, Detector, Source
 from lightworks.emulator.backends import PermanentBackend
 from lightworks.emulator.simulation import SamplerRunner
+from lightworks.emulator.simulation.probability_distribution import pdist_calc
+from lightworks.emulator.utils.distribution import (
+    ArrayDistribution,
+    sequential_sum,
+)
+from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
+from lightworks.sdk.circuit.photonic_components import Loss
+from lightworks.sdk.results import ProbabilityDistribution
 
 P_BACKEND = Backend("permanent")
 
@@ -747,3 +755,296 @@ class TestSamplerCalculationBackends:
         # Add loss and resample
         loss.set(1)
         backend.run(sampler)
+
+
+def reference_output_samples(sampler, post_select, n_samples, seed):
+    """
+    Finds the samples expected in output sampling mode, by applying
+    the detector, heralding and post-selection to each state of the probability
+    distribution in turn and then sampling from the result.
+    """
+    heralds = sampler.circuit.heralds.output
+    counting = sampler.detector is None or sampler.detector.photon_counting
+    min_detection = sampler.min_detection or 0
+    dist = {}
+    for s, p in sampler.probability_distribution.items():
+        state = list(s) if counting else [min(n, 1) for n in s]
+        if any(state[m] != n for m, n in heralds.items()):
+            continue
+        reduced = State([n for i, n in enumerate(state) if i not in heralds])
+        if reduced.n_photons >= min_detection and post_select(reduced):
+            dist[reduced] = dist.get(reduced, 0) + p
+    states = list(dist)
+    probs = np.array(list(dist.values()))
+    probs /= sum(probs)
+    samples = np.random.default_rng(seed).choice(
+        len(states), p=probs, size=n_samples
+    )
+    expected = {}
+    for i in samples:
+        expected[states[i]] = expected.get(states[i], 0) + 1
+    return expected
+
+
+def input_mode_runner(states, probs, n_samples, seed):
+    """
+    Creates a SamplerRunner in input sampling mode which uses the provided
+    states and probabilities as its distribution.
+    """
+    sampler = Sampler(
+        Unitary(random_unitary(3)),
+        State([1, 1, 0]),
+        n_samples,
+        random_seed=seed,
+        sampling_mode="input",
+    )
+    runner = SamplerRunner(
+        sampler._generate_task(),
+        PermanentBackend().full_probability_distribution,
+    )
+    runner.distribution_calculator()
+    runner.distribution = ArrayDistribution(np.array(states), probs)
+    return runner
+
+
+class TestSamplerDistributionProcessing:
+    """
+    Unit tests to check the processing of probability distributions by the
+    Sampler, which uses arrays of states.
+    """
+
+    @pytest.mark.parametrize("backend", ["permanent", "slos"])
+    def test_probability_distribution_matches_backend(self, backend):
+        """
+        Checks the probability distribution of a Sampler is the same as that
+        from the backend, including the order of states.
+        """
+        circuit = Unitary(random_unitary(5, seed=3))
+        sampler = Sampler(circuit, State([1, 1, 0, 1, 0]), 100)
+        emulator_backend = Backend(backend)
+        emulator_backend.run(sampler)
+        expected = emulator_backend._backend.full_probability_distribution(
+            circuit._build(), State([1, 1, 0, 1, 0])
+        )
+        dist = sampler.probability_distribution
+        assert isinstance(dist, ProbabilityDistribution)
+        assert list(dist.items()) == list(expected.items())
+
+    def test_probability_distribution_reused(self):
+        """
+        Checks the same probability distribution is returned on repeated
+        access.
+        """
+        sampler = Sampler(Unitary(random_unitary(4)), State([1, 0, 1, 0]), 100)
+        Backend("slos").run(sampler)
+        assert sampler.probability_distribution is (
+            sampler.probability_distribution
+        )
+
+    def test_probability_distribution_from_cache(self):
+        """
+        Checks the probability distribution is the same when the cached
+        results of a backend are used.
+        """
+        backend = Backend("slos")
+        circuit = Unitary(random_unitary(4))
+        sampler = Sampler(circuit, State([1, 0, 1, 0]), 100)
+        backend.run(sampler)
+        p1 = sampler.probability_distribution
+        sampler2 = Sampler(circuit, State([1, 0, 1, 0]), 100)
+        backend.run(sampler2)
+        p2 = sampler2.probability_distribution
+        assert p1 is not p2
+        assert list(p1.items()) == list(p2.items())
+
+    @pytest.mark.parametrize("backend", ["permanent", "slos"])
+    @pytest.mark.parametrize("seed", range(8))
+    def test_probability_distribution_lossy_source(self, backend, seed):
+        """
+        Checks the combined distribution from an imperfect source in a lossy
+        circuit has the vacuum state probability set so that it is
+        normalised. Whether the total probability before this is slightly
+        above or below 1 depends on rounding, so a number of circuits are
+        used.
+        """
+        circuit = Unitary(random_unitary(4, seed=seed))
+        for i in range(4):
+            circuit.loss(i, 0.2)
+        sampler = Sampler(
+            circuit,
+            State([1, 1, 1, 0]),
+            100,
+            source=Source(brightness=0.8),
+        )
+        Backend(backend).run(sampler)
+        dist = sampler.probability_distribution
+        assert sum(dist.values()) == pytest.approx(1)
+        assert len(set(dist)) == len(dist)
+        assert State([0, 0, 0, 0]) in dist
+
+    @pytest.mark.parametrize(
+        ("states", "probs"),
+        [
+            ([[1, 0], [0, 1], [0, 0]], [0.3, 0.6, 0.1]),
+            ([[0, 0], [1, 0], [0, 1]], [0.2, 0.7, 0.1]),
+        ],
+        ids=["vacuum-last", "vacuum-first"],
+    )
+    def test_vacuum_probability_rounding(self, states, probs):
+        """
+        Checks an existing vacuum state probability is kept when a normalised
+        distribution sums to slightly less than 1 because of rounding, rather
+        than being replaced by the small remainder.
+        """
+        circuit = CompiledPhotonicCircuit(2)
+        circuit.add(Loss(0, 0.5))
+        dist = ArrayDistribution(np.array(states), np.array(probs))
+        assert sequential_sum(dist.probabilities) < 1
+
+        def probability_func(
+            _circuit: CompiledPhotonicCircuit, _input_state: State
+        ) -> ArrayDistribution:
+            return dist
+
+        result = pdist_calc(
+            circuit, {State([1, 0]): 1}, probability_func
+        ).to_dict()
+        vacuum = probs[states.index([0, 0])]
+        assert result[State([0, 0])] == pytest.approx(vacuum)
+        assert sum(result.values()) == pytest.approx(1)
+
+    @pytest.mark.parametrize(
+        ("heralds", "counting", "min_detection"),
+        [
+            ({}, True, None),
+            ({}, False, None),
+            ({4: 1, 5: 0}, True, None),
+            ({4: 1, 5: 0}, False, None),
+            ({4: 0}, True, 2),
+            ({4: 0}, False, 1),
+        ],
+    )
+    @pytest.mark.parametrize("loss", [False, True])
+    def test_output_samples_match_reference(
+        self, heralds, counting, min_detection, loss
+    ):
+        """
+        Checks the samples produced in output mode match those found by
+        processing each state of the distribution individually, when using
+        heralds, threshold detectors and minimum detection numbers.
+        """
+        circuit = Unitary(random_unitary(6, seed=4))
+        if loss:
+            for i in range(6):
+                circuit.loss(i, 0.1)
+        for mode, n in heralds.items():
+            circuit.herald(mode, n)
+        n_in = 6 - len(heralds)
+        state = State([1, 1, 1] + [0] * (n_in - 3))
+        sampler = Sampler(
+            circuit,
+            state,
+            5000,
+            detector=Detector(photon_counting=counting),
+            min_detection=min_detection,
+            random_seed=9,
+        )
+        results = Backend("slos").run(sampler)
+        expected = reference_output_samples(sampler, lambda _: True, 5000, 9)
+        assert list(results.items()) == list(expected.items())
+
+    @pytest.mark.parametrize("counting", [True, False])
+    def test_post_selection_types_match_reference(self, counting):
+        """
+        Checks post-selection rules, functions and other post-selection objects
+        all produce the samples expected when processing each state of the
+        distribution individually.
+        """
+
+        def function(s):
+            return s[0] + s[1] == 1 and s[3] in {0, 1}
+
+        class CustomPostSelection(PostSelection):
+            pass
+
+        rules = PostSelection()
+        rules.add((0, 1), 1)
+        rules.add(3, (0, 1))
+        custom = CustomPostSelection()
+        custom.add((0, 1), 1)
+        custom.add(3, (0, 1))
+        circuit = Unitary(random_unitary(5, seed=8))
+        circuit.herald(4, 0)
+        expected = None
+        for post_selection in [rules, function, custom]:
+            sampler = Sampler(
+                circuit,
+                State([1, 1, 1, 0]),
+                5000,
+                post_selection=post_selection,
+                detector=Detector(photon_counting=counting),
+                random_seed=12,
+            )
+            results = Backend("permanent").run(sampler)
+            if expected is None:
+                expected = reference_output_samples(sampler, function, 5000, 12)
+            assert list(results.items()) == list(expected.items())
+
+    def test_runner_without_array_function(self):
+        """
+        Checks a SamplerRunner produces the same results when only a function
+        for finding a probability distribution as a dictionary is provided.
+        """
+        backend = PermanentBackend()
+        circuit = Unitary(random_unitary(4, seed=6))
+        circuit.loss(0, 0.3)
+        sampler = Sampler(
+            circuit,
+            State([1, 1, 0, 0]),
+            1000,
+            source=Source(brightness=0.9),
+            random_seed=4,
+        )
+        results = []
+        for args in [
+            (backend.full_probability_distribution,),
+            (
+                backend.full_probability_distribution,
+                backend._probability_arrays,
+            ),
+        ]:
+            runner = SamplerRunner(sampler._generate_task(), *args)
+            runner.distribution_calculator()
+            results.append(runner.run())
+        assert list(results[0].items()) == list(results[1].items())
+
+    def test_input_mode_renormalisation(self):
+        """
+        Checks a distribution which is slightly away from normalisation is
+        re-normalised when sampling in input mode, and that the samples are
+        those expected from the normalised distribution.
+        """
+        states = [[2, 0, 0], [1, 1, 0], [0, 1, 1]]
+        probs = np.array([0.3, 0.5, 0.199])
+        runner = input_mode_runner(states, probs, 2000, 5)
+        results = runner.run()
+        normalised = probs / sequential_sum(probs)
+        assert runner.distribution.states.tolist() == states
+        assert runner.distribution.probabilities.tolist() == normalised.tolist()
+        samples = np.random.default_rng(5).choice(3, p=normalised, size=2000)
+        expected = {}
+        for i in samples:
+            state = State(states[i])
+            expected[state] = expected.get(state, 0) + 1
+        assert list(results.items()) == list(expected.items())
+
+    def test_input_mode_normalisation_error(self):
+        """
+        Checks an error is raised when sampling in input mode from a
+        distribution which is far from normalisation.
+        """
+        runner = input_mode_runner(
+            [[2, 0, 0], [1, 1, 0], [0, 1, 1]], np.array([0.3, 0.5, 0.1]), 100, 5
+        )
+        with pytest.raises(ValueError, match="normalisation"):
+            runner.run()
