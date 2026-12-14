@@ -23,7 +23,14 @@ warming up the backend cache, unless the benchmark states otherwise.
 
 import pytest
 
-from lightworks import PhotonicCircuit, Sampler, State, Unitary, random_unitary
+from lightworks import (
+    PhotonicCircuit,
+    Sampler,
+    State,
+    Unitary,
+    interferometers,
+    random_unitary,
+)
 from lightworks.emulator import Backend, Detector, Source
 
 INPUT_STATE = State([1, 1, 0, 0, 0, 0])
@@ -211,3 +218,27 @@ def test_sample_lossy_permanent(benchmark) -> None:
         circuit, State([1] * 4 + [0] * 4), N_SAMPLES, random_seed=1
     )
     benchmark(lambda: Backend("permanent").run(sampler))
+
+
+@pytest.mark.parametrize("backend", ["permanent", "slos"])
+def test_sample_lossy_interferometer(benchmark, backend) -> None:
+    """
+    Time sampling from a circuit mapped onto an interferometer in which every
+    element has a different loss.
+
+    The circuit contains many more loss elements than modes, here 56 across 8
+    modes, each of which is compiled into its own loss mode. A new backend is
+    used for each round so that calculating the distribution is included in
+    the timing.
+    """
+    error_model = interferometers.ErrorModel()
+    error_model.loss = interferometers.dists.Gaussian(
+        0.1, 0.1, min_value=0, max_value=0.2
+    )
+    circuit = interferometers.Reck(error_model).map(
+        Unitary(random_unitary(8, seed=1)), seed=1
+    )
+    sampler = Sampler(
+        circuit, State([1, 0, 1, 0, 1, 0, 0, 0]), N_SAMPLES, random_seed=1
+    )
+    benchmark(lambda: Backend(backend).run(sampler))
