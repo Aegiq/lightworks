@@ -31,6 +31,13 @@ from lightworks import (
 from lightworks.sdk.circuit.photonic_circuit_utils import (
     add_mode_to_unitary,
     check_loss,
+    count_loss_elements,
+)
+from lightworks.sdk.circuit.photonic_components import (
+    BeamSplitter,
+    Group,
+    Loss,
+    PhaseShifter,
 )
 from lightworks.sdk.utils.heralding import add_heralds_to_state
 from lightworks.sdk.utils.matrix import check_unitary
@@ -403,6 +410,34 @@ class TestUtils:
         """
         with pytest.raises((TypeError, ValueError)):
             check_loss(value)
+
+    def test_count_loss_elements(self):
+        """
+        Checks all loss elements of a circuit spec are counted, including
+        those which are within groups.
+        """
+        inner = Group([Loss(0, 0.1), Loss(1, 0.2)], "inner", 0, 1, {})
+        outer = Group(
+            [Loss(1, 0.3), PhaseShifter(2, 0.5), inner], "outer", 0, 2, {}
+        )
+        spec = [
+            Loss(0, 0.4),
+            BeamSplitter(0, 1, 0.5, "Rx"),
+            outer,
+            Loss(2, Parameter(0.6)),
+        ]
+        assert count_loss_elements(spec) == 5
+
+    def test_count_loss_elements_lossless(self):
+        """
+        Checks no loss elements are counted for a circuit spec without loss.
+        """
+        spec = [
+            BeamSplitter(0, 1, 0.5, "Rx"),
+            Group([PhaseShifter(2, 0.5)], "group", 0, 2, {}),
+        ]
+        assert count_loss_elements(spec) == 0
+        assert count_loss_elements([]) == 0
 
 
 class TestPostSelection:

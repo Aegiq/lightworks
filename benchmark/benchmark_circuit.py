@@ -27,7 +27,13 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 
-from lightworks import Parameter, PhotonicCircuit, Unitary, random_unitary
+from lightworks import (
+    Parameter,
+    PhotonicCircuit,
+    Unitary,
+    interferometers,
+    random_unitary,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -124,6 +130,24 @@ def test_compile_unitary(benchmark, n_modes) -> None:
     count but on the number of modes.
     """
     circuit = Unitary(random_unitary(n_modes, seed=1))
+    benchmark(lambda: circuit.U_full)
+
+
+def test_compile_lossy_interferometer(benchmark) -> None:
+    """
+    Time compilation of a circuit mapped onto an interferometer in which every
+    element has a loss.
+
+    Each loss element is compiled into its own loss mode, so the unitary here
+    is across 20 circuit modes and 380 loss modes.
+    """
+    error_model = interferometers.ErrorModel()
+    error_model.loss = interferometers.dists.Gaussian(
+        0.1, 0.1, min_value=0, max_value=0.2
+    )
+    circuit = interferometers.Reck(error_model).map(
+        Unitary(random_unitary(20, seed=1)), seed=1
+    )
     benchmark(lambda: circuit.U_full)
 
 

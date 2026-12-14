@@ -230,11 +230,18 @@ class Loss(Component):
         unitary[n_modes - 1, self.mode] = (1 - transmission) ** 0.5
         return unitary
 
-    def apply(self, unitary: NDArray[np.complex128]) -> NDArray[np.complex128]:
+    def apply(
+        self, unitary: NDArray[np.complex128], loss_mode: int | None = None
+    ) -> NDArray[np.complex128]:
+        """
+        Applies the component to an existing unitary matrix. The loss mode to
+        use can optionally be provided, otherwise this is assumed to be the
+        last mode of the unitary.
+        """
         self.validate()
         transmission = 1 - self._loss
-        # Assumes loss mode to use is last mode in circuit
-        loss_mode = unitary.shape[0] - 1
+        if loss_mode is None:
+            loss_mode = unitary.shape[0] - 1
         row = unitary[self.mode].copy()
         loss_row = unitary[loss_mode]
         unitary[self.mode] = (

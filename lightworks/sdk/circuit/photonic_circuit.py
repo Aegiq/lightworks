@@ -42,6 +42,7 @@ from .photonic_circuit_utils import (
     check_loss,
     compress_mode_swaps,
     convert_non_adj_beamsplitters,
+    count_loss_elements,
     find_optimal_mode_swapping,
     unpack_circuit_spec,
 )
@@ -681,7 +682,9 @@ class PhotonicCircuit:
         """
         Contains full process for convert a circuit into a compiled one.
         """
-        circuit = CompiledPhotonicCircuit(self.n_modes)
+        circuit = CompiledPhotonicCircuit(
+            self.n_modes, count_loss_elements(self.__circuit_spec)
+        )
 
         for spec in self.__circuit_spec:
             circuit.add(spec)

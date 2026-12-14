@@ -45,6 +45,15 @@ COMPONENTS = [
     UnitaryMatrix(0, random_unitary(5), ""),
 ]
 
+LOSSY_SPEC = [
+    UnitaryMatrix(0, random_unitary(4), ""),
+    Loss(1, 0.5),
+    BeamSplitter(1, 3, 0.4, "Rx"),
+    Loss(3, Parameter(0.3)),
+    Group([PhaseShifter(2, 0.6), Loss(1, 0.2)], "test", 1, 2, {}),
+    ModeSwaps({0: 2, 2: 1, 1: 0}),
+]
+
 
 class TestCompiledCircuit:
     """
@@ -115,6 +124,60 @@ class TestCompiledCircuit:
         for s in spec:
             expected = s.get_unitary(c.total_modes) @ expected
         assert (c.U_full.round(8) == expected.round(8)).all()
+
+    def test_creation_loss_modes(self):
+        """
+        Checks a circuit can be created with loss modes, which are included in
+        the unitary without any transformation being applied.
+        """
+        c = CompiledPhotonicCircuit(4, loss_modes=3)
+        assert c.n_modes == 4
+        assert c.loss_modes == 3
+        assert c.total_modes == 7
+        assert (c.U_full == np.identity(7)).all()
+
+    def test_loss_uses_created_loss_modes(self):
+        """
+        Checks loss elements use the loss modes a circuit was created with,
+        rather than the unitary being replaced by a larger one.
+        """
+        c = CompiledPhotonicCircuit(4, loss_modes=3)
+        unitary = c.U_full
+        for component in LOSSY_SPEC:
+            c.add(component)
+        assert c.loss_modes == 3
+        assert c.U_full is unitary
+
+    @pytest.mark.parametrize("loss_modes", [1, 2, 3])
+    def test_created_loss_modes_equivalent(self, loss_modes):
+        """
+        Checks the unitary is the same when a circuit is created with loss
+        modes as when these are added for each loss element, including when
+        there are fewer loss modes than loss elements.
+        """
+        reference = CompiledPhotonicCircuit(4)
+        c = CompiledPhotonicCircuit(4, loss_modes=loss_modes)
+        for component in LOSSY_SPEC:
+            reference.add(component)
+            c.add(component)
+        assert reference.loss_modes == 3
+        assert c.loss_modes == 3
+        assert c.U_full == pytest.approx(reference.U_full)
+
+    def test_unused_loss_modes(self):
+        """
+        Checks loss modes which are not used by a loss element remain in the
+        unitary and have no transformation applied.
+        """
+        reference = CompiledPhotonicCircuit(4)
+        c = CompiledPhotonicCircuit(4, loss_modes=5)
+        for component in LOSSY_SPEC:
+            reference.add(component)
+            c.add(component)
+        expected = np.identity(9, dtype=complex)
+        expected[:7, :7] = reference.U_full
+        assert c.loss_modes == 5
+        assert c.U_full == pytest.approx(expected)
 
     def test_parameter_support(self):
         """
@@ -223,6 +286,20 @@ class TestComponentApply:
         unitary = random_unitary(6)
         expected = component.get_unitary(6) @ unitary
         assert Component.apply(component, unitary) == pytest.approx(expected)
+
+    def test_apply_loss_mode(self):
+        """
+        Checks a loss can be applied with a chosen loss mode, rather than the
+        last mode of the unitary being used.
+        """
+        unitary = random_unitary(6)
+        loss_unitary = np.identity(6, dtype=complex)
+        loss_unitary[1, 1] = loss_unitary[4, 4] = 0.7**0.5
+        loss_unitary[1, 4] = loss_unitary[4, 1] = 0.3**0.5
+        expected = loss_unitary @ unitary
+        assert Loss(1, 0.3).apply(unitary, loss_mode=4) == pytest.approx(
+            expected
+        )
 
     @pytest.mark.parametrize("component", COMPONENTS)
     def test_addition_to_existing_unitary(self, component):

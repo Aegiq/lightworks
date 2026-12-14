@@ -69,6 +69,29 @@ def unpack_circuit_spec(circuit_spec: list[Component]) -> list[Component]:
     return new_spec
 
 
+def count_loss_elements(circuit_spec: list[Component]) -> int:
+    """
+    Counts the loss elements within a circuit, including those in any grouped
+    components.
+
+    Args:
+
+        circuit_spec (list) : The circuit spec to count the loss elements of.
+
+    Returns:
+
+        int : The number of loss elements found.
+
+    """
+    count = 0
+    for spec in circuit_spec:
+        if isinstance(spec, Group):
+            count += count_loss_elements(spec.circuit_spec)
+        elif isinstance(spec, Loss):
+            count += 1
+    return count
+
+
 def add_modes_to_circuit_spec(
     circuit_spec: list[Component], mode: int
 ) -> list[Component]:
