@@ -45,12 +45,18 @@ class CompiledPhotonicCircuit:
         n_modes (int) : The number of modes in a circuit. This should not
             include any required loss modes.
 
+        loss_modes (int, optional) : The number of loss modes to create the
+            unitary with. Each loss element added to the circuit uses one of
+            these, with the unitary being extended once none remain. Defaults
+            to 0.
+
     """
 
-    def __init__(self, n_modes: int) -> None:
+    def __init__(self, n_modes: int, loss_modes: int = 0) -> None:
         self._n_modes = n_modes
-        self._loss_modes = 0
-        self._unitary = np.identity(n_modes, dtype=complex)
+        self._loss_modes = loss_modes
+        self._unused_loss_modes = loss_modes
+        self._unitary = np.identity(n_modes + loss_modes, dtype=complex)
         self._in_heralds: dict[int, int] = {}
         self._out_heralds: dict[int, int] = {}
         self._serialized_spec: list[
@@ -113,12 +119,7 @@ class CompiledPhotonicCircuit:
         across all modes for every component.
         """
         if isinstance(spec, Loss):
-            self._loss_modes += 1
-            # Extend the unitary to include the new loss mode
-            unitary = np.zeros((self.total_modes, self.total_modes), complex)
-            unitary[:-1, :-1] = self._unitary
-            unitary[-1, -1] = 1 + 0j
-            self._unitary = unitary
+            loss_mode = self._next_loss_mode()
             self._serialized_spec.append(spec.serialize())
         if isinstance(spec, Group):
             for s in spec.circuit_spec:
@@ -132,9 +133,28 @@ class CompiledPhotonicCircuit:
             self._serialized_spec.append(
                 partial(serialize_unitary, spec.mode, sub_unitary, spec.label)
             )
+        elif isinstance(spec, Loss):
+            self._unitary = spec.apply(self._unitary, loss_mode)
+            self._serialized_spec.append(spec.serialize())
         else:
             self._unitary = spec.apply(self._unitary)
             self._serialized_spec.append(spec.serialize())
+
+    def _next_loss_mode(self) -> int:
+        """
+        Finds the mode to use for a new loss element. This is one of the loss
+        modes the circuit was created with while any are unused, otherwise the
+        unitary is extended to include a new loss mode.
+        """
+        if self._unused_loss_modes:
+            self._unused_loss_modes -= 1
+        else:
+            self._loss_modes += 1
+            unitary = np.zeros((self.total_modes, self.total_modes), complex)
+            unitary[:-1, :-1] = self._unitary
+            unitary[-1, -1] = 1 + 0j
+            self._unitary = unitary
+        return self.total_modes - self._unused_loss_modes - 1
 
     def add_herald(
         self, input_mode: int, output_mode: int, in_photon: int, out_photon: int

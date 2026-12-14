@@ -14,6 +14,7 @@
 
 from pathlib import Path
 from random import randint, random, seed
+from unittest.mock import patch
 
 import pytest
 import sympy as sp
@@ -29,6 +30,7 @@ from lightworks import (
     random_unitary,
 )
 from lightworks.qubit import CNOT, Rx
+from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
 from lightworks.sdk.circuit.photonic_components import (
     BeamSplitter,
     Component,
@@ -1162,6 +1164,28 @@ class TestCircuit:
         c2.loss(0, 0.5)
         # Check equivalence
         assert c1 != c2
+
+    def test_loss_modes_created_on_compilation(self):
+        """
+        Checks a compiled circuit is created with a loss mode for each loss
+        element of a circuit, including those within groups, rather than these
+        being added as each loss element is compiled.
+        """
+        sub_circuit = PhotonicCircuit(2)
+        sub_circuit.ps(0, 0.3, loss=0.2)
+        sub_circuit.loss(1, 0.4)
+        circuit = PhotonicCircuit(4)
+        circuit.bs(0, loss=0.1)
+        circuit.add(sub_circuit, 1, group=True)
+        circuit.loss(3, Parameter(0.3))
+        with patch(
+            "lightworks.sdk.circuit.photonic_circuit.CompiledPhotonicCircuit",
+            wraps=CompiledPhotonicCircuit,
+        ) as compiler:
+            compiled = circuit._build()
+        compiler.assert_called_once_with(4, 5)
+        assert compiled.loss_modes == 5
+        assert compiled.U_full.shape == (9, 9)
 
 
 class TestUnitary:

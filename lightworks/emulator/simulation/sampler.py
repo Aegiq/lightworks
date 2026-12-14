@@ -23,6 +23,7 @@ from lightworks.emulator.utils.distribution import (
     combine_states,
     sequential_sum,
 )
+from lightworks.emulator.utils.loss import reduce_loss_modes
 from lightworks.sdk.circuit.photonic_compiler import CompiledPhotonicCircuit
 from lightworks.sdk.results import SamplingResult
 from lightworks.sdk.state import State
@@ -113,7 +114,11 @@ class SamplerRunner(RunnerABC):
         # Then build with source
         all_inputs = self.source._build_statistics(input_state)
         # And find probability distribution
-        pdist = pdist_calc(self.data.circuit, all_inputs, self.array_function)
+        pdist = pdist_calc(
+            reduce_loss_modes(self.data.circuit),
+            all_inputs,
+            self.array_function,
+        )
         # Special case to catch an empty distribution
         if not len(pdist):
             pdist = ArrayDistribution(

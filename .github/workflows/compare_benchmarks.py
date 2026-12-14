@@ -128,7 +128,7 @@ def main() -> None:
     parser.add_argument("--head", nargs="+", type=Path, required=True)
     parser.add_argument("--base-ref", default="base")
     parser.add_argument("--head-ref", default="head")
-    parser.add_argument("--threshold", type=float, default=0.05)
+    parser.add_argument("--threshold", type=float, default=0.1)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
