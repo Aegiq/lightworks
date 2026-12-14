@@ -17,6 +17,7 @@ from collections.abc import Callable
 import numpy as np
 from numpy.typing import NDArray
 
+from lightworks.emulator.utils.loss import reduce_loss_modes
 from lightworks.emulator.utils.sim import check_photon_numbers
 from lightworks.sdk.results import SimulationResult
 from lightworks.sdk.state import State
@@ -44,6 +45,13 @@ class AnalyzerRunner(RunnerABC):
         state_generator (Callable) : A function for generating the basis states
             for a given number of modes and photons.
 
+    Attributes:
+
+        circuit (CompiledPhotonicCircuit) : The circuit used to calculate
+            probabilities. This is equivalent to the circuit of the task, but
+            will have fewer loss modes when this contains more loss elements
+            than modes.
+
     """
 
     def __init__(
@@ -56,6 +64,7 @@ class AnalyzerRunner(RunnerABC):
         state_generator: Callable[[int, int], list[list[int]]],
     ) -> None:
         self.data = data
+        self.circuit = reduce_loss_modes(data.circuit)
         self.probability_function = probability_function
         self.state_generator = state_generator
 
@@ -72,18 +81,17 @@ class AnalyzerRunner(RunnerABC):
         # Process inputs, adding heralds and loss modes
         inputs = list(self.data.inputs)  # Copy input list
         check_photon_numbers(inputs, inputs[0].n_photons)
-        in_heralds = self.data.circuit.heralds.input
+        in_heralds = self.circuit.heralds.input
         full_inputs = [
-            add_heralds_to_state(i, in_heralds)
-            + [0] * self.data.circuit.loss_modes
+            add_heralds_to_state(i, in_heralds) + [0] * self.circuit.loss_modes
             for i in inputs
         ]
         n_photons = sum(full_inputs[0]) - sum(
-            self.data.circuit.heralds.output.values()
+            self.circuit.heralds.output.values()
         )
         # Generate lists of possible outputs with and without heralded modes
         full_outputs, filtered_outputs = self._generate_outputs(
-            self.data.circuit.input_modes, n_photons
+            self.circuit.input_modes, n_photons
         )
         # Calculate permanent for the given inputs and outputs and return
         # values
@@ -118,8 +126,8 @@ class AnalyzerRunner(RunnerABC):
         outputs.
         """
         probs = np.zeros((len(full_inputs), len(full_outputs)))
-        unitary = self.data.circuit.U_full
-        loss_modes = self.data.circuit.loss_modes
+        unitary = self.circuit.U_full
+        loss_modes = self.circuit.loss_modes
         # Stores the possible states of the loss modes by the number of photons
         # lost, when photon number is preserved these are all empty.
         loss_states = {0: [[0] * loss_modes]}
@@ -190,7 +198,7 @@ class AnalyzerRunner(RunnerABC):
         the heralded modes included and one without.
         """
         # Get all possible outputs for the non-herald modes
-        if not self.data.circuit.loss_modes:
+        if not self.circuit.loss_modes:
             outputs = self.state_generator(n_modes, n_photons)
         # Combine all n < n_in for lossy case
         else:
@@ -200,7 +208,7 @@ class AnalyzerRunner(RunnerABC):
         # Filter outputs according to post selection and add heralded photons
         filtered_outputs = []
         full_outputs = []
-        out_heralds = self.data.circuit.heralds.output
+        out_heralds = self.circuit.heralds.output
         post_selection = (
             DefaultPostSelection()
             if self.data.post_selection is None
