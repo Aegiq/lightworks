@@ -20,6 +20,29 @@ Lightworks can be installed through pip using the command:
 pip install lightworks
 ```
 
+### MCP server
+
+Lightworks includes a read-only, offline MCP server that gives coding agents accurate API documentation and guides for the installed version. Install it with:
+
+```bash
+pip install lightworks[mcp]
+```
+
+It communicates over stdio and can be added to an MCP client's configuration (the top-level key may differ between clients):
+
+```json
+{
+  "mcpServers": {
+    "lightworks": {
+      "command": "uv",
+      "args": ["run", "lightworks-mcp"]
+    }
+  }
+}
+```
+
+This only works if the client starts the server in the project directory. Otherwise use `"args": ["run", "--directory", "<project>", "lightworks-mcp"]`. Run it from your project's environment so it describes the Lightworks version you use. See the [documentation](https://aegiq.github.io/lightworks/usage.html#mcp-server) for details.
+
 ## Documentation
 
 Documentation of this package can be found at: https://aegiq.github.io/lightworks/
