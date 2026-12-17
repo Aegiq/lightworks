@@ -85,4 +85,7 @@ A generic configuration is shown below.
 
 The client must start the server in the project directory for ``uv run`` to find the project environment. If it does not, use ``["run", "--directory", "<project>", "lightworks-mcp"]`` as the arguments, where ``<project>`` is the path to the project.
 
+.. note::
+    On Windows, upgrading Lightworks or syncing the environment may fail while a client has the server open. Starting the server with ``python -m lightworks.mcp`` avoids this, for example with ``["run", "python", "-m", "lightworks.mcp"]`` as the arguments to ``uv``.
+
 This should be added wherever your MCP client stores its server configuration. The location of this file, and the name of the top-level key, can differ between clients, so check the documentation for your client.
