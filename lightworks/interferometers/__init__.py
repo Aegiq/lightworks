@@ -20,7 +20,8 @@ For the simulation of noisy interferometric circuits, enabling various
 quantities of the circuit to be assigned to variable error distributions.
 """
 
+from . import dists
 from .error_model import ErrorModel
 from .reck import Reck
 
-__all__ = ["ErrorModel", "Reck"]
+__all__ = ["ErrorModel", "Reck", "dists"]

@@ -12,6 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""
+Distributions used by an ErrorModel to assign values to the quantities of an
+interferometer, such as beam splitter reflectivities, losses and phase offsets.
+Constant returns a fixed value, Gaussian and TopHat return random values from
+a normal or uniform distribution, and Distribution is the base class for
+custom distributions.
+"""
+
 from .constant import Constant
 from .distribution import Distribution
 from .gaussian import Gaussian
