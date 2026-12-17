@@ -20,6 +20,18 @@ Lightworks can be installed through pip using the command:
 pip install lightworks
 ```
 
+Optional extras can be installed by including these within the command. For example qiskit is installed for the qiskit-converter with:
+
+```bash
+pip install lightworks[qiskit]
+```
+
+Or alternatively, all extras are installed with:
+
+```bash
+pip install lightworks[all]
+```
+
 ### MCP server
 
 Lightworks includes a read-only, offline MCP server that gives coding agents accurate API documentation and guides for the installed version. Install it with:
