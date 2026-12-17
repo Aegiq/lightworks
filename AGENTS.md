@@ -20,6 +20,8 @@ Run focused tests while developing. For Python changes, run the full test suite,
 
 The majority of project information can be found in `pyproject.toml`. Use this as the single source of truth for project information such as Python support.
 
+Write documentation of key processes, and plans or specs for larger pieces of work, as Markdown files in the `.agents/` directory at the repository root. Store process documentation in `.agents/docs/`, and plans or specs for larger pieces of work in `.agents/plans/`, as Markdown files. Create another sub-directory of `.agents/` only for documents that fit neither.
+
 ## Testing
 
 Code testing is performed using `pytest`. The full test suite can be run with:
