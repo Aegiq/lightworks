@@ -98,7 +98,8 @@ omit = [
     "tests/*",
     "benchmark/*",
     "docs/*",
-    "lightworks/qubit/converter/__init__.py"
+    "lightworks/qubit/converter/__init__.py",
+    "*/pytest-of-*/*",
 ]
 
 [tool.coverage.report]
