@@ -6,13 +6,13 @@ Lightworks is Aegiq's Python SDK for building linear optic (photonic) quantum ci
 
 ## Architecture
 
-The public API is re-exported from [lightworks/__init__.py](lightworks/__init__.py). Code is split into `sdk` (core objects), `emulator` (local execution), `qubit` (gates and the Qiskit converter), `interferometers` (decomposing circuits onto a Reck mesh, with error models), and `tomography`. There is a dedicated directory for each. The optional plugins `lightworks_remote` and `lightworks_fermionic` are imported as `lightworks.remote` / `lightworks.fermionic` when installed.
+The public API is re-exported from [lightworks/__init__.py](lightworks/__init__.py). Code is split into `sdk` (core objects), `emulator` (local execution), `qubit` (gates and the Qiskit converter), `interferometers` (decomposing circuits onto a Reck mesh, with error models), `tomography`, and `mcp` (read-only MCP server giving coding agents API docs and guides). There is a dedicated directory for each. The optional plugins `lightworks_remote` and `lightworks_fermionic` are imported as `lightworks.remote` / `lightworks.fermionic` when installed.
 
 Work is described as a set of tasks (`Sampler`, `Simulator` and `Analyzer`, in `lightworks/sdk/tasks/`), each built from a `PhotonicCircuit` and its inputs. Optionally, multiple tasks can be combined into a `Batch`. When a task is run, its circuit is compiled into a numerical unitary, and the task and compiled circuit are passed to a backend for emulation. The backends (in `lightworks/emulator/backends/`) calculate the output probabilities, apply any source, detector, heralding and post-selection effects, and return a result object.
 
 ## Environment setup
 
-The project is managed with `uv`; CI installs with `uv sync` (add `--extra qiskit` for the full test suite).
+The project is managed with `uv`; CI installs with `uv sync --extra qiskit --extra mcp` (both extras are needed for the full test suite).
 
 ## Development
 
@@ -82,6 +82,8 @@ Sphinx documentation is provided for the package, including tutorial and example
 ```bash
 uv run sphinx-build -M html docs/source docs/build --fail-on-warning
 ```
+
+Changes to public behaviour must update the affected guides in `lightworks/mcp/guides/`. Their examples assert the facts they state, so keep prose and asserts in step.
 
 ## Other notes
 
