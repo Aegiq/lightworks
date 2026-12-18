@@ -28,7 +28,7 @@ Code testing is performed using `pytest`. The full test suite can be run with:
 ```bash
 uv run pytest
 ```
-Add regression tests for bug fixes and tests for new behaviour. Do not weaken assertions, skip tests, or change expected results merely to make a change pass. Update expectations only when the intended behaviour changes, and explain why.
+Add a regression test for each bug fix, and check that it fails without the fix. Use `pytest.mark.parametrize` instead of near-duplicate tests, and don't add tests for behaviour that existing tests already cover. Do not weaken assertions, skip tests, or change expected results merely to make a change pass. Update expectations only when the intended behaviour changes, and explain why.
 
 Coverage can be monitored with:
 ```bash
@@ -65,7 +65,7 @@ This should pass with no errors, as these will cause a CI failure. Some common i
 ```bash
 uv run ruff check --fix
 ```
-An error should only be ignored if absolutely necessary, and this should be signed off by the developer. ruff is configured in `pyproject.toml`; again, this should only be edited with developer sign-off.
+An error should only be ignored if absolutely necessary, and this should be approved by a developer. ruff is configured in `pyproject.toml`; again, this should only be edited with developer approval.
 
 Suppression comments name the rule rather than giving its code, for example `# ruff: ignore[unused-import]` on a line or `# ruff: file-ignore[undocumented-public-method]` for a whole file. `# noqa: F401`-style comments are not used.
 
@@ -75,7 +75,7 @@ Type hints are used across the codebase and `mypy` is used to enforce strict typ
 ```bash
 uv run mypy
 ```
-The `Any` type should only be used where absolutely necessary. Errors should only be ignored when necessary and with developer sign-off, and the mypy configuration should likewise only be changed with sign-off.
+The `Any` type should only be used where absolutely necessary. Errors should only be ignored when necessary and with developer approval, and the mypy configuration should likewise only be changed with approval.
 
 ## Documentation
 
