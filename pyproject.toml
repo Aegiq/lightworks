@@ -44,7 +44,11 @@ Documentation = "https://aegiq.github.io/lightworks/"
 remote = ["lightworks-remote>=1.2.3"]
 fermionic = ["lightworks-fermionic>=1.0.0"]
 qiskit = ["qiskit[visualization]>=1.1.0"]
-all = ["lightworks[qiskit,remote, fermionic]"]
+mcp = ["mcp>=2.3.0"]
+all = ["lightworks[qiskit,remote,fermionic,mcp]"]
+
+[project.scripts]
+lightworks-mcp = "lightworks.mcp.cli:main"
 
 [dependency-groups]
 dev = [
@@ -69,7 +73,7 @@ readme = { file = "README.md", content-type = "text/markdown" }
 exclude = ["tests*", "benchmark*"]
 
 [tool.setuptools.package-data]
-lightworks = ["py.typed"]
+lightworks = ["py.typed", "mcp/guides/*.md"]
 
 [tool.setuptools_scm]
 version_file = "lightworks/__version.py"
@@ -94,7 +98,8 @@ omit = [
     "tests/*",
     "benchmark/*",
     "docs/*",
-    "lightworks/qubit/converter/__init__.py"
+    "lightworks/qubit/converter/__init__.py",
+    "*/pytest-of-*/*",
 ]
 
 [tool.coverage.report]

@@ -337,7 +337,7 @@ class SimulationResult(Result[State, dict[State, float | complex]]):
         # Switch to probability if required
         data = self.array.copy()
         if conv_to_probability and self.result_type == "probability_amplitude":
-            data = abs(data) ** 2  # type: ignore[assignment]
+            data = np.abs(data) ** 2
         # Apply thresholding to values
         for i in range(data.shape[0]):
             for j in range(data.shape[1]):
@@ -347,7 +347,7 @@ class SimulationResult(Result[State, dict[State, float | complex]]):
                 data[i, j] = re if abs(im) == 0 else re + 1j * im
         # Convert array to floats when not non complex results used
         if self.result_type != "probability_amplitude" or conv_to_probability:
-            data = abs(data)
+            data = np.abs(data)
             if self.result_type == "counts" and not conv_to_probability:
                 data = data.astype(int)
             else:
@@ -373,9 +373,9 @@ class SimulationResult(Result[State, dict[State, float | complex]]):
         # Single plots
         if self.result_type != "probability_amplitude" or conv_to_probability:
             if self.result_type == "probability_amplitude":
-                a_data = abs(self.array) ** 2
+                a_data = np.abs(self.array) ** 2
             else:
-                a_data = abs(self.array)
+                a_data = np.abs(self.array)
             # Plot array and add colorbar
             fig, ax = plt.subplots()
             im = ax.imshow(a_data)
