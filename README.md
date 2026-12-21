@@ -34,7 +34,7 @@ pip install lightworks[all]
 
 ### MCP server
 
-Lightworks includes a read-only, offline MCP server that gives coding agents accurate API documentation and guides for the installed version. Install it with:
+Lightworks includes a read-only, offline MCP server that gives coding agents accurate API documentation and guides for the installed version. Installed extensions which support the server are found and documented automatically, with nothing extra to configure. Install it with:
 
 ```bash
 pip install lightworks[mcp]
