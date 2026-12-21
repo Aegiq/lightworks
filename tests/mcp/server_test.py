@@ -49,6 +49,8 @@ class TestServer:
         tools = asyncio.run(create_server().list_tools())
         assert {t.name for t in tools} == TOOL_NAMES
         assert "list_api" in create_server().instructions
+        assert "lightworks.remote" in create_server().instructions
+        assert "from lightworks.remote import" in create_server().instructions
         assert all(
             t.annotations is not None and t.annotations.read_only_hint
             for t in tools
@@ -79,6 +81,8 @@ class TestServer:
             ("list_api", "module"),
             ("read_guide", "name"),
         }
+        name = params["get_api_docs", "name"]["description"]
+        assert "lightworks_remote.QPU" in name
 
     def test_call_tools_in_memory(self) -> None:
         """Calls every tool through an in-memory client."""

@@ -19,7 +19,13 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 import pytest
 
-from lightworks.mcp.guides import extract_python_blocks, get_guide, list_guides
+from lightworks.mcp.guides import (
+    extract_python_blocks,
+    get_guide,
+    list_guides,
+    load_guides,
+)
+from lightworks.mcp.plugins import Plugin
 from lightworks.qubit.converter import QISKIT_INSTALLED
 
 
@@ -103,7 +109,7 @@ class TestGuides:
 
     def test_all_guides_present(self) -> None:
         """Checks the full set of guides is present in order."""
-        assert [g.name for g in list_guides()] == [
+        assert [g.name for g in list_guides(plugins=())] == [
             "getting-started",
             "components-and-conventions",
             "heralding-and-post-selection",
@@ -118,7 +124,7 @@ class TestGuides:
         assert qubit is not None
         assert qubit.requires == ("qiskit",)
 
-    @pytest.mark.parametrize("name", [g.name for g in list_guides()])
+    @pytest.mark.parametrize("name", [g.name for g in list_guides(plugins=())])
     def test_guide_examples_run(
         self, name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -134,3 +140,47 @@ class TestGuides:
             path = tmp_path / f"{name}_block_{i}.py"
             path.write_text(block, encoding="utf-8")
             namespace = runpy.run_path(str(path), init_globals=namespace)
+
+    def test_plugin_guides_listed_after_core(self, test_plugin: Plugin) -> None:
+        """Checks extension guides follow the core guides with a prefix."""
+        names = [g.name for g in list_guides(plugins=[test_plugin])]
+        core = [g.name for g in list_guides(plugins=())]
+        assert names == [
+            *core,
+            "testplugin/getting-started",
+            "testplugin/running-devices",
+            "testplugin/Mixed_Case",
+        ]
+
+    def test_plugin_guide_names_do_not_clash(self, test_plugin: Plugin) -> None:
+        """Checks core guides are never replaced by extension guides."""
+        for name, expected in [
+            ("getting-started", "getting-started"),
+            ("Getting started", "getting-started"),
+            ("testplugin/getting-started", "testplugin/getting-started"),
+            (" TestPlugin/Running_Devices.md ", "testplugin/running-devices"),
+            ("testplugin/Running devices", "testplugin/running-devices"),
+            ("testplugin/Mixed_Case", "testplugin/Mixed_Case"),
+            ("testplugin/mixed-case", "testplugin/Mixed_Case"),
+        ]:
+            guide = get_guide(name, plugins=[test_plugin])
+            assert guide is not None, name
+            assert guide.name == expected
+        assert get_guide("running-devices", plugins=[test_plugin]) is None
+        assert get_guide("Running devices", plugins=[test_plugin]) is None
+
+    def test_load_guides_strict(self, test_plugin: Plugin) -> None:
+        """Checks loading a directory directly raises on an invalid guide."""
+        assert test_plugin.guides is not None
+        with pytest.raises(ValueError, match="invalid literal"):
+            load_guides(test_plugin.guides, "testplugin/")
+
+    def test_load_guides_names_and_order(self, tmp_path: Path) -> None:
+        """Checks guides loaded from a directory are prefixed and ordered."""
+        for stem, order in [("b", 1), ("a", 2), ("c", 1)]:
+            text = f"---\ntitle: {stem}\norder: {order}\n---\n# {stem}\n"
+            (tmp_path / f"{stem}.md").write_text(text, encoding="utf-8")
+        (tmp_path / "notes.txt").write_text("not a guide", encoding="utf-8")
+        guides = load_guides(tmp_path, "ext/")
+        assert [g.name for g in guides] == ["ext/b", "ext/c", "ext/a"]
+        assert [g.name for g in load_guides(tmp_path)] == ["b", "c", "a"]

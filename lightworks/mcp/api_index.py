@@ -23,12 +23,15 @@ import inspect
 import re
 import sys
 import typing
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache
 from types import ModuleType
 from typing import Literal
 
 import lightworks
+from lightworks.mcp import plugins as _plugins
+from lightworks.mcp.plugins import Plugin
 from lightworks.sdk.utils import exceptions as _exceptions
 
 ApiKind = Literal[
@@ -43,7 +46,6 @@ _MAX_PARTS = 32
 _MEMBER_KINDS = frozenset({"method", "property", "attribute"})
 _MISSING = object()
 _UNDERLINE = re.compile(r"^([=\-~^*#])\1{2,}$")
-_DOTTED = re.compile(r"\blightworks(?:\.\w+)+")
 _STDLIB_QUALIFIER = re.compile(r"\b(?:typing|collections\.abc)\.(?=\w)")
 _ANY_DOTTED = re.compile(r"\b[A-Za-z_]\w*(?:\.\w+)+")
 _STRING = re.compile(r"""('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")""")
@@ -167,23 +169,29 @@ def _is_public(name: str) -> bool:
     return not name.startswith("_")
 
 
-def _is_lightworks(module_name: str) -> bool:
+def _is_indexed(module_name: str, roots: tuple[str, ...]) -> bool:
     """
-    Checks whether a module name belongs to the lightworks package.
+    Checks whether a module name belongs to one of the indexed packages.
 
     Args:
 
         module_name (str) : The module name.
 
+        roots (tuple) : The names of the indexed top-level packages, which
+            are lightworks and the package of each extension.
+
     Returns:
 
-        bool : True for lightworks and its submodules, not for plugins.
+        bool : True for an indexed package and its submodules.
 
     """
-    return module_name == _ROOT or module_name.startswith(_PREFIX)
+    return any(
+        module_name == root or module_name.startswith(f"{root}.")
+        for root in roots
+    )
 
 
-def _allowed(obj: object) -> bool:
+def _allowed(obj: object, roots: tuple[str, ...]) -> bool:
     """
     Checks whether an object listed in a public __all__ may be indexed.
 
@@ -191,12 +199,14 @@ def _allowed(obj: object) -> bool:
 
         obj (object) : The object.
 
+        roots (tuple) : The names of the indexed top-level packages.
+
     Returns:
 
-        bool : False only for modules outside the lightworks package.
+        bool : False only for modules outside the indexed packages.
 
     """
-    return not isinstance(obj, ModuleType) or _is_lightworks(obj.__name__)
+    return not isinstance(obj, ModuleType) or _is_indexed(obj.__name__, roots)
 
 
 def _drop_private_parts(dotted: str) -> str:
@@ -262,14 +272,17 @@ def _split(name: str) -> list[str] | None:
     return parts
 
 
-def _annotated(entry: ApiEntry) -> object:
+def _annotated(entry: ApiEntry, roots: tuple[str, ...]) -> object:
     """
     Gets the function carrying the annotations of a callable or property
-    entry. For a class this is its __init__, if defined in lightworks.
+    entry. For a class this is its __init__, if defined in an indexed
+    package.
 
     Args:
 
         entry (ApiEntry) : The entry.
+
+        roots (tuple) : The names of the indexed top-level packages.
 
     Returns:
 
@@ -286,7 +299,7 @@ def _annotated(entry: ApiEntry) -> object:
         for base in inspect.getmro(obj):
             init = vars(base).get("__init__")
             if init is not None:
-                return init if _is_lightworks(base.__module__) else None
+                return init if _is_indexed(base.__module__, roots) else None
     return None
 
 
@@ -342,19 +355,21 @@ def _referenced_classes(func: object) -> list[type]:
     return found
 
 
-def _import_path(cls: type) -> str | None:
+def _import_path(cls: type, roots: tuple[str, ...]) -> str | None:
     """
-    Finds the shortest real import path of a public lightworks class, using
-    only modules that are already imported.
+    Finds the shortest real import path of a public class of an indexed
+    package, using only modules that are already imported.
 
     Args:
 
         cls (type) : The class.
 
+        roots (tuple) : The names of the indexed top-level packages.
+
     Returns:
 
         str | None : The path, as module.Name for the shortest module on the
-            path of the defining module, other than the lightworks package,
+            path of the defining module, other than its top-level package,
             that binds the class under its own name, or None if there is
             none or the class or a module on the path is private.
 
@@ -364,7 +379,7 @@ def _import_path(cls: type) -> str | None:
     if (
         not isinstance(module, str)
         or not isinstance(name, str)
-        or not _is_lightworks(module)
+        or not _is_indexed(module, roots)
         or not _is_public(name)
     ):
         return None
@@ -410,17 +425,19 @@ def _subclasses(classes: list[object]) -> list[type]:
     return found
 
 
-def _own_attribute(obj: object, name: str) -> object:
+def _own_attribute(obj: object, name: str, roots: tuple[str, ...]) -> object:
     """
-    Reads an attribute from the namespace of a lightworks module or class.
-    Instances, foreign modules and foreign classes are never traversed, and
-    no attribute lookup hooks are run.
+    Reads an attribute from the namespace of a module or class of an indexed
+    package. Instances, foreign modules and foreign classes are never
+    traversed, and no attribute lookup hooks are run.
 
     Args:
 
         obj (object) : The module or class.
 
         name (str) : The attribute name.
+
+        roots (tuple) : The names of the indexed top-level packages.
 
     Returns:
 
@@ -433,15 +450,31 @@ def _own_attribute(obj: object, name: str) -> object:
         owner = obj.__module__
     else:
         return _MISSING
-    if not _is_lightworks(owner):
+    if not _is_indexed(owner, roots):
         return _MISSING
     return vars(obj).get(name, _MISSING)
 
 
 class ApiIndex:
-    """Index of every public object in the imported lightworks package."""
+    """
+    Index of every public object in the imported lightworks package and in
+    the extensions documented with it. An extension is indexed under the
+    name it is bound to on lightworks, such as lightworks.remote.
 
-    def __init__(self) -> None:
+    Args:
+
+        plugins (Sequence | None, optional) : The extensions to index.
+            Defaults to those installed in this environment.
+
+    """
+
+    def __init__(self, plugins: Sequence[Plugin] | None = None) -> None:
+        if plugins is None:
+            plugins = _plugins.get_discovery().plugins
+        self._plugins = tuple(plugins)
+        self._roots = (_ROOT, *(p.package for p in self._plugins))
+        packages = "|".join(re.escape(root) for root in self._roots)
+        self._dotted = re.compile(rf"\b(?:{packages})(?:\.\w+)+")
         self._entries: dict[str, ApiEntry] = {}
         self._by_id: dict[int, ApiEntry] = {}
         self._paths: dict[str, str] = {}
@@ -492,7 +525,17 @@ class ApiIndex:
             and issubclass(obj, Exception)
             and obj.__module__ == _exceptions.__name__
         ]
-        pairs = [(n, obj) for n, obj in pairs if _allowed(obj)]
+        for plugin in self._plugins:
+            pairs.append((plugin.alias, plugin.module))
+            pairs += [
+                (f"{plugin.alias}.{n}", obj)
+                for n, obj in vars(plugin.module).items()
+                if _is_public(n)
+                and inspect.isclass(obj)
+                and issubclass(obj, Exception)
+                and _is_indexed(obj.__module__, (plugin.package,))
+            ]
+        pairs = [(n, obj) for n, obj in pairs if _allowed(obj, self._roots)]
         visited: set[int] = {id(lightworks)}
         index = 0
         while index < len(pairs):
@@ -502,15 +545,19 @@ class ApiIndex:
                 continue
             visited.add(id(obj))
             children = [
-                (f"{name}.{n}", getattr(obj, n))
+                (f"{name}.{n}", getattr(obj, n, _MISSING))
                 for n in getattr(obj, "__all__", [])
-                if _is_public(n)
+                if isinstance(n, str) and _is_public(n)
             ]
-            pairs += [(n, child) for n, child in children if _allowed(child)]
+            pairs += [
+                (n, c)
+                for n, c in children
+                if c is not _MISSING and _allowed(c, self._roots)
+            ]
 
         with_members: list[ApiEntry] = []
         for name, obj in pairs:
-            if id(obj) in self._by_id:
+            if id(obj) in self._by_id or self._is_borrowed(name, obj):
                 continue
             entry = ApiEntry(name, _kind(obj), obj, _summary(obj))
             self._by_id[id(obj)] = entry
@@ -528,11 +575,76 @@ class ApiIndex:
             if entry.kind == "object":
                 self._add_attributes(entry, type(entry.obj))
 
+    def _is_borrowed(self, name: str, obj: object) -> bool:
+        """
+        Checks whether a name under an extension refers to a class or
+        function defined in lightworks itself, which is only indexed under
+        the name lightworks gives it.
+
+        Args:
+
+            name (str) : The canonical name the object was found under.
+
+            obj (object) : The object.
+
+        Returns:
+
+            bool : True if the object should not be indexed under the name.
+
+        """
+        return (
+            self.real_name(name) != name
+            and (inspect.isclass(obj) or inspect.isroutine(obj))
+            and _is_indexed(str(getattr(obj, "__module__", "")), (_ROOT,))
+        )
+
+    def _to_alias(self, text: str) -> str:
+        """
+        Rewrites a name starting with the real package of an extension to
+        start with the name the extension is indexed under, ignoring case.
+
+        Args:
+
+            text (str) : The name, e.g. lightworks_remote.QPU.
+
+        Returns:
+
+            str : The name, e.g. lightworks.remote.QPU, unchanged if it does
+                not start with the package of an extension.
+
+        """
+        lowered = text.lower()
+        for plugin in self._plugins:
+            package = plugin.package.lower()
+            if lowered == package or lowered.startswith(f"{package}."):
+                return plugin.alias + text[len(package) :]
+        return text
+
+    def real_name(self, name: str) -> str:
+        """
+        Converts a canonical name into the path it can be imported from.
+
+        Args:
+
+            name (str) : The canonical name, e.g. lightworks.remote.QPU.
+
+        Returns:
+
+            str : The name with the alias of an extension replaced by its
+                real package, e.g. lightworks_remote.QPU. Other names are
+                returned unchanged.
+
+        """
+        for plugin in self._plugins:
+            if _is_indexed(name, (plugin.alias,)):
+                return plugin.package + name[len(plugin.alias) :]
+        return name
+
     def _add_returned_types(self) -> None:
         """
-        Adds the returned types: public lightworks classes named in the
-        annotations of indexed callables and properties, and the public
-        lightworks subclasses of those classes that are already imported,
+        Adds the returned types: public classes of the indexed packages
+        named in the annotations of indexed callables and properties, and
+        the public subclasses of those classes that are already imported,
         which are not otherwise indexed. Each is added under its shortest
         import path with its members, repeating over the new entries until
         no new class is found.
@@ -543,7 +655,8 @@ class ApiIndex:
             while index < len(pending):
                 entry = pending[index]
                 index += 1
-                for cls in _referenced_classes(_annotated(entry)):
+                annotated = _annotated(entry, self._roots)
+                for cls in _referenced_classes(annotated):
                     pending += self._add_returned(cls)
             returned = [e.obj for e in pending if not e.exported]
             added: list[ApiEntry] = []
@@ -555,8 +668,9 @@ class ApiIndex:
 
     def _add_returned(self, cls: type) -> list[ApiEntry]:
         """
-        Adds a class as a returned type if it is a public lightworks class
-        with an import path that is not already indexed.
+        Adds a class as a returned type if it is a public class of an
+        indexed package with an import path that is not already indexed. A
+        class of an extension is named under the alias of the extension.
 
         Args:
 
@@ -570,8 +684,11 @@ class ApiIndex:
         """
         if id(cls) in self._by_id:
             return []
-        name = _import_path(cls)
-        if name is None or name in self._entries:
+        path = _import_path(cls, self._roots)
+        if path is None:
+            return []
+        name = self._to_alias(path)
+        if name in self._entries:
             return []
         found = ApiEntry(name, "class", cls, _summary(cls), False)
         self._by_id[id(cls)] = found
@@ -598,7 +715,8 @@ class ApiIndex:
     def _add_members(self, entry: ApiEntry, cls: type) -> None:
         """
         Adds the public methods and properties of a class as members of an
-        entry, including those inherited from lightworks base classes.
+        entry, including those inherited from base classes defined in the
+        indexed packages.
 
         Args:
 
@@ -609,7 +727,7 @@ class ApiIndex:
         """
         seen: set[str] = set()
         for base in inspect.getmro(cls):
-            if not _is_lightworks(base.__module__):
+            if not _is_indexed(base.__module__, self._roots):
                 continue
             for name, raw in vars(base).items():
                 if not _is_public(name) or name in seen:
@@ -646,7 +764,7 @@ class ApiIndex:
             cls (type) : The class of the object.
 
         """
-        if not _is_lightworks(cls.__module__):
+        if not _is_indexed(cls.__module__, self._roots):
             return
         try:
             annotations = inspect.get_annotations(cls)
@@ -747,7 +865,8 @@ class ApiIndex:
 
     def public_path(self, dotted: str) -> str:
         """
-        Converts a qualified lightworks path into the name to show to users.
+        Converts a qualified path in an indexed package into the name to
+        show to users.
 
         Args:
 
@@ -776,9 +895,10 @@ class ApiIndex:
         Returns:
 
             str : The text with forward references replaced by names, every
-                qualified lightworks path replaced as by public_path, the
-                typing and collections.abc qualifiers and private path
-                components removed. String literals are left unchanged.
+                qualified path in an indexed package replaced as by
+                public_path, the typing and collections.abc qualifiers and
+                private path components removed. String literals are left
+                unchanged.
 
         """
         text = _FORWARD_REF.sub(lambda m: self._forward_ref(m.group(2)), text)
@@ -802,7 +922,7 @@ class ApiIndex:
 
         """
         code = _STDLIB_QUALIFIER.sub("", code)
-        code = _DOTTED.sub(lambda m: self.public_path(m.group(0)), code)
+        code = self._dotted.sub(lambda m: self.public_path(m.group(0)), code)
         return _ANY_DOTTED.sub(lambda m: _drop_private_parts(m.group(0)), code)
 
     def _forward_ref(self, name: str) -> str:
@@ -832,7 +952,8 @@ class ApiIndex:
 
             name (str) : The name, with or without a lightworks. or lw.
                 prefix. Bare or partial names are accepted when they match
-                one entry.
+                one entry, and so is the real package name of an extension
+                in place of its lightworks name.
 
         Returns:
 
@@ -840,7 +961,7 @@ class ApiIndex:
                 ambiguous.
 
         """
-        parts = _split(name)
+        parts = _split(self._to_alias(name.strip()))
         if parts is None:
             return None
         return (
@@ -896,7 +1017,7 @@ class ApiIndex:
             if child is not None:
                 entry, obj = child, child.obj
                 continue
-            obj = _own_attribute(obj, part)
+            obj = _own_attribute(obj, part, self._roots)
             if obj is _MISSING:
                 return None
             entry = self._by_id.get(id(obj))
@@ -944,8 +1065,9 @@ class ApiIndex:
 
             query (str) : Words which must each match part of the name or a
                 whole word of the summary, ignoring case. A leading lw. is
-                treated as lightworks., and words that are only the package
-                prefix are ignored.
+                treated as lightworks., a leading real package name of an
+                extension as its lightworks name, and words that are only
+                the package prefix are ignored.
 
             limit (int, optional) : Maximum results, clamped to 1-100.
 
@@ -955,7 +1077,7 @@ class ApiIndex:
 
         """
         words = [
-            _PREFIX + w[3:] if w.startswith("lw.") else w
+            _PREFIX + w[3:] if w.startswith("lw.") else self._to_alias(w)
             for w in query.lower().split()
         ]
         words = [w for w in words if w not in _PREFIX_WORDS]
@@ -1026,7 +1148,7 @@ class ApiIndex:
                 returned; otherwise similar spellings are suggested.
 
         """
-        text = _strip_alias(name.strip())
+        text = _strip_alias(self._to_alias(name.strip()))
         lowered = text.lower()
         if not lowered:
             return []
