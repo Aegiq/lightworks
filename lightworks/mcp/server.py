@@ -31,7 +31,10 @@ INSTRUCTIONS = (
     "Use list_api for an overview of every public module, class and "
     "function, and search_api to find a name. Use get_api_docs to get the "
     "signature and docstring of a name. Use list_guides and read_guide for "
-    "conventions and workflows, such as building circuits and running tasks."
+    "conventions and workflows, such as building circuits and running tasks. "
+    "Installed extensions, such as lightworks.remote, are documented under "
+    "their lightworks name and their guides are listed with a prefix, e.g. "
+    "'remote/...'."
 )
 
 Query = Annotated[
@@ -60,7 +63,9 @@ ApiName = Annotated[
             "Name of a class, function, method, property, attribute or "
             "module, either qualified (e.g. 'lightworks.PhotonicCircuit.bs', "
             "'lw.emulator.Source') or bare when unambiguous (e.g. "
-            "'PhotonicCircuit.bs', 'Source'). The 'lw.' alias is accepted."
+            "'PhotonicCircuit.bs', 'Source'). The 'lw.' alias is accepted. "
+            "Extension names such as 'lightworks.remote.QPU' or "
+            "'lightworks_remote.QPU' are accepted when installed."
         )
     ),
 ]
@@ -121,8 +126,9 @@ def create_server() -> MCPServer:
     @tool
     def get_version() -> str:
         """
-        Get the installed Lightworks version. Use this to check which version
-        the documentation returned by the other tools describes.
+        Get the installed Lightworks version and the extensions documented
+        with it. Use this to check which version the documentation returned by
+        the other tools describes, and whether an extension failed to load.
         """
         return tools.get_version()
 

@@ -19,8 +19,9 @@ import types
 import pytest
 
 import lightworks
-from lightworks.mcp import tools
+from lightworks.mcp import plugins, tools
 from lightworks.mcp.api_index import ApiIndex, get_index
+from lightworks.mcp.plugins import Discovery, PluginFailure
 
 
 class TestTools:
@@ -543,6 +544,75 @@ class TestTools:
     def test_list_api_size(self) -> None:
         """Checks the full listing stays small."""
         assert len(tools.list_api()) < 6000
+
+    def test_get_version_without_plugins(self) -> None:
+        """Checks the version report says when there are no extensions."""
+        assert tools.get_version().splitlines()[-1] == "Extensions: none"
+
+    @pytest.mark.usefixtures("with_test_plugin")
+    def test_get_version_lists_plugins(self) -> None:
+        """Checks the version report names each extension and its version."""
+        out = tools.get_version()
+        assert "Extensions: testplugin (lw_test_plugin 0.1.0)" in out
+        assert "Extension not loaded" not in out
+
+    def test_get_version_reports_failures(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Checks the version report names an extension that was skipped."""
+        failure = PluginFailure(
+            "remote", "ModuleNotFoundError: No module named 'x'"
+        )
+        monkeypatch.setattr(
+            plugins, "get_discovery", lambda: Discovery((), (failure,))
+        )
+        out = tools.get_version()
+        assert "Extensions: none" in out
+        assert out.splitlines()[-1] == (
+            "Extension not loaded: remote "
+            "(ModuleNotFoundError: No module named 'x')"
+        )
+
+    @pytest.mark.usefixtures("with_test_plugin")
+    def test_plugin_signatures_use_public_names(self) -> None:
+        """Checks extension signatures show names under the alias."""
+        out = tools.get_api_docs("lightworks.testplugin.Device.run")
+        assert "circuit: lightworks.PhotonicCircuit" in out
+        assert "-> lightworks.testplugin.job.Job" in out
+        assert "lw_test_plugin." not in out
+
+    @pytest.mark.usefixtures("with_test_plugin")
+    def test_plugin_import_hint_is_importable(self) -> None:
+        """Checks the import hint of an extension uses its real package."""
+        out = tools.get_api_docs("Job")
+        assert "Import with: from lw_test_plugin.job import Job" in out
+
+    @pytest.mark.usefixtures("with_test_plugin")
+    def test_list_guides_includes_plugin(self) -> None:
+        """Checks extension guides are listed after the core and readable."""
+        out = tools.list_guides()
+        assert (
+            "- `testplugin/running-devices`: Running devices — "
+            "Running circuits on test devices."
+        ) in out
+        assert out.index("`getting-started`") < out.index(
+            "`testplugin/getting-started`"
+        )
+        assert (
+            tools.read_guide("testplugin/getting-started")
+            .lstrip()
+            .startswith("# Getting started")
+        )
+        assert "Connect to a test device" in tools.read_guide(
+            "testplugin/getting-started"
+        )
+
+    @pytest.mark.usefixtures("with_test_plugin")
+    def test_list_api_plugin_module(self) -> None:
+        """Checks an extension module can be listed."""
+        out = tools.list_api("testplugin")
+        assert out.startswith("# Public API under `lightworks.testplugin`")
+        assert "- `lightworks.testplugin.Device` (class)" in out
 
 
 _LISTED_KINDS = {"module", "class", "function", "object"}

@@ -22,7 +22,7 @@ import textwrap
 from collections.abc import Callable
 
 import lightworks
-from lightworks.mcp import guides
+from lightworks.mcp import guides, plugins
 from lightworks.mcp.api_index import ApiAttribute, ApiEntry, ApiIndex, get_index
 from lightworks.qubit.converter import QISKIT_INSTALLED
 
@@ -382,19 +382,31 @@ def _details(entry: ApiEntry, index: ApiIndex) -> list[str]:
 
 def get_version() -> str:
     """
-    Report the installed Lightworks, Python and qiskit versions.
+    Report the installed Lightworks, Python and qiskit versions, and the
+    extensions documented alongside Lightworks.
 
     Returns:
 
-        str : A short multi-line version report.
+        str : A short multi-line version report, with a line for each
+            extension that is installed but could not be loaded.
 
     """
     qiskit = "installed" if QISKIT_INSTALLED else "not installed"
-    return (
-        f"Lightworks version: {lightworks.__version__}\n"
-        f"Python version: {platform.python_version()}\n"
-        f"qiskit: {qiskit}"
+    discovery = plugins.get_discovery()
+    extensions = ", ".join(
+        f"{p.name} ({p.package} {p.version})" for p in discovery.plugins
     )
+    lines = [
+        f"Lightworks version: {lightworks.__version__}",
+        f"Python version: {platform.python_version()}",
+        f"qiskit: {qiskit}",
+        f"Extensions: {extensions or 'none'}",
+    ]
+    lines += [
+        f"Extension not loaded: {f.name} ({f.reason})"
+        for f in discovery.failures
+    ]
+    return "\n".join(lines)
 
 
 def search_api(query: str, limit: int = 20) -> str:
@@ -452,7 +464,7 @@ def get_api_docs(name: str) -> str:
         )
     parts = [f"# `{entry.name}`", "", f"Kind: {entry.kind}"]
     if not entry.exported:
-        module, _, last = entry.name.rpartition(".")
+        module, _, last = index.real_name(entry.name).rpartition(".")
         parts.append(
             "Not exported at the top level. Import with: "
             f"from {module} import {last}"

@@ -22,6 +22,7 @@ import pytest
 
 import lightworks
 from lightworks.mcp.api_index import ApiAttribute, ApiEntry, ApiIndex, get_index
+from lightworks.mcp.plugins import Plugin
 
 
 class TestApiIndex:
@@ -454,11 +455,11 @@ class TestApiIndex:
         names = [e.name for e in idx.members(module)]
         assert "lightworks.interferometers.dists.Constant" in names
 
-    def test_plugins_excluded(self) -> None:
-        """Checks optional plugins are not indexed."""
+    def test_plugins_excluded_without_entry_point(self) -> None:
+        """Checks optional plugins are not indexed unless registered."""
         assert all(
             not e.name.startswith(("lightworks.remote", "lightworks.fermionic"))
-            for e in get_index().entries
+            for e in ApiIndex(plugins=()).entries
         )
 
     def test_search_ranking_and_dedup(self) -> None:
@@ -610,11 +611,11 @@ class TestApiIndex:
         assert idx.resolve("lightworks.emulator.np.linalg.svd") is None
         assert all(".np" not in e.name for e in idx.entries)
 
-    def test_plugin_named_module_not_indexed(
+    def test_plugin_named_module_not_indexed_without_entry_point(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Checks a plugin module exposed in lightworks.__all__ is skipped."""
-        size = len(ApiIndex().entries)
+        """Checks an unregistered plugin in lightworks.__all__ is skipped."""
+        size = len(ApiIndex(plugins=()).entries)
         fake = types.ModuleType("lightworks_remote")
 
         def connect() -> None:
@@ -625,7 +626,7 @@ class TestApiIndex:
         monkeypatch.setattr(
             lightworks, "__all__", [*lightworks.__all__, "remote"]
         )
-        idx = ApiIndex()
+        idx = ApiIndex(plugins=())
         assert len(idx.entries) == size
         assert idx.resolve("lightworks.remote") is None
         assert idx.resolve("lightworks.remote.connect") is None
@@ -812,6 +813,115 @@ class TestApiIndex:
         assert "lightworks.Batch" not in [
             e.name for e in idx.search("bs", limit=100)
         ]
+
+    def test_plugin_entries_indexed(self, test_plugin: Plugin) -> None:
+        """Checks the API of an extension is indexed under its alias."""
+        idx = ApiIndex(plugins=[test_plugin])
+        for name, kind in [
+            ("lightworks.testplugin", "module"),
+            ("lightworks.testplugin.Device", "class"),
+            ("lightworks.testplugin.Device.run", "method"),
+            ("lightworks.testplugin.connect", "function"),
+            ("lightworks.testplugin.DeviceError", "class"),
+        ]:
+            entry = idx.resolve(name)
+            assert entry is not None, name
+            assert entry.name == name
+            assert entry.kind == kind, name
+        for name, expected in [
+            ("lw.testplugin.Device", "lightworks.testplugin.Device"),
+            ("testplugin", "lightworks.testplugin"),
+        ]:
+            entry = idx.resolve(name)
+            assert entry is not None, name
+            assert entry.name == expected
+
+    def test_plugin_real_package_name_resolves(
+        self, test_plugin: Plugin
+    ) -> None:
+        """Checks the real import name of an extension is accepted."""
+        idx = ApiIndex(plugins=[test_plugin])
+        for name, expected in [
+            ("lw_test_plugin.Device", "lightworks.testplugin.Device"),
+            ("LW_TEST_PLUGIN", "lightworks.testplugin"),
+            ("lw_test_plugin.job.Job", "lightworks.testplugin.job.Job"),
+        ]:
+            entry = idx.resolve(name)
+            assert entry is not None, name
+            assert entry.name == expected
+        assert idx.resolve("lw_test_plugin_other.Device") is None
+        assert "lightworks.testplugin.Device" in idx.close_matches(
+            "lw_test_plugin.Devise"
+        )
+
+    def test_search_accepts_real_package_name(
+        self, test_plugin: Plugin
+    ) -> None:
+        """Checks a search may name an extension by its real package."""
+        idx = ApiIndex(plugins=[test_plugin])
+        expected = "lightworks.testplugin.Device"
+        assert idx.search("device")[0].name == expected
+        assert idx.search("lw_test_plugin device")[0].name == expected
+        assert idx.search("lw_test_plugin.device")[0].name == expected
+
+    def test_plugin_returned_type(self, test_plugin: Plugin) -> None:
+        """Checks a returned type of an extension is indexed by its alias."""
+        idx = ApiIndex(plugins=[test_plugin])
+        job = idx.resolve("Job")
+        assert job is not None
+        assert job.name == "lightworks.testplugin.job.Job"
+        assert job.exported is False
+        assert idx.resolve("lightworks.testplugin.job.Job.device") is not None
+        assert idx.real_name(job.name) == "lw_test_plugin.job.Job"
+        assert idx.real_name("lightworks.testplugin") == "lw_test_plugin"
+        assert idx.real_name("lightworks.Sampler") == "lightworks.Sampler"
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "lightworks.interferometers.dists.Gaussian",
+            "lightworks.sdk.circuit.photonic_components.HeraldData",
+        ],
+    )
+    def test_plugin_reexport_keeps_core_name(
+        self, name: str, test_plugin: Plugin, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Checks a core object re-exported by an extension is not renamed."""
+        core = ApiIndex(plugins=()).resolve(name)
+        assert core is not None
+        assert core.name == name
+        last = name.rpartition(".")[2]
+        module = test_plugin.module
+        monkeypatch.setattr(module, last, core.obj, raising=False)
+        monkeypatch.setattr(module, "__all__", [*module.__all__, last])
+        idx = ApiIndex(plugins=[test_plugin])
+        assert idx.canonical_name(core.obj) == name
+        entry = idx.resolve(f"lw_test_plugin.{last}")
+        assert entry is not None
+        assert entry.name == name
+        assert all(
+            not e.name.startswith(f"lightworks.testplugin.{last}")
+            for e in idx.entries
+        )
+
+    def test_plugin_faulty_all_does_not_break_index(
+        self, test_plugin: Plugin, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Checks names an extension lists but does not define are skipped."""
+        module = test_plugin.module
+        monkeypatch.setattr(module, "__all__", [*module.__all__, "Missing", 3])
+        idx = ApiIndex(plugins=[test_plugin])
+        core = {e.name for e in ApiIndex(plugins=()).entries}
+        assert core < {e.name for e in idx.entries}
+        assert idx.resolve("lightworks.testplugin.Device") is not None
+        assert idx.resolve("lightworks.testplugin.Missing") is None
+
+    def test_plugins_only_add_entries(self, test_plugin: Plugin) -> None:
+        """Checks an extension leaves the core entries unchanged."""
+        core = {e.name for e in ApiIndex(plugins=()).entries}
+        full = {e.name for e in ApiIndex(plugins=[test_plugin]).entries}
+        assert core < full
+        assert all(n.startswith("lightworks.testplugin") for n in full - core)
 
 
 def _references(entry: ApiEntry, name: str) -> bool:

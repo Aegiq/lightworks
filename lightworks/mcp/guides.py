@@ -12,11 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Loading of the Markdown guides shipped with the MCP server."""
+"""
+Loading of the Markdown guides shipped with the MCP server and with the
+extensions it documents.
+"""
 
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from importlib import resources
+from importlib.resources.abc import Traversable
+
+from lightworks.mcp import plugins as _plugins
+from lightworks.mcp.plugins import Plugin
 
 _OPEN_FENCE = re.compile(r"^(`{3,})([^`]*)$")
 _CLOSE_FENCE = re.compile(r"^(`{3,})\s*$")
@@ -30,7 +38,9 @@ class Guide:
 
     Args:
 
-        name (str) : The guide name, taken from the file stem.
+        name (str) : The guide name, taken from the file stem. The guide of
+            an extension is prefixed by the extension name, e.g.
+            remote/submitting-jobs.
 
         title (str) : The guide title.
 
@@ -92,22 +102,127 @@ def _parse(name: str, text: str) -> Guide:
     )
 
 
-def list_guides() -> list[Guide]:
+def _files(directory: Traversable) -> list[Traversable]:
     """
-    Loads all available guides.
+    Finds the guide files in a directory.
+
+    Args:
+
+        directory (Traversable) : The directory.
+
+    Returns:
+
+        list : The Markdown files directly inside the directory.
+
+    """
+    return [path for path in directory.iterdir() if path.name.endswith(".md")]
+
+
+def _read(path: Traversable, prefix: str) -> Guide:
+    """
+    Reads a guide file.
+
+    Args:
+
+        path (Traversable) : The guide file.
+
+        prefix (str) : Text placed before the file stem to name the guide.
+
+    Returns:
+
+        Guide : The parsed guide.
+
+    """
+    name = f"{prefix}{path.name.removesuffix('.md')}"
+    return _parse(name, path.read_text(encoding="utf-8"))
+
+
+def _ordered(guides: Iterable[Guide]) -> list[Guide]:
+    """
+    Sorts guides for listing.
+
+    Args:
+
+        guides (Iterable) : The guides.
 
     Returns:
 
         list : The guides, sorted by order and then name.
 
     """
-    directory = resources.files("lightworks.mcp") / "guides"
-    guides = [
-        _parse(path.name.removesuffix(".md"), path.read_text(encoding="utf-8"))
-        for path in directory.iterdir()
-        if path.name.endswith(".md")
-    ]
     return sorted(guides, key=lambda g: (g.order, g.name))
+
+
+def load_guides(directory: Traversable, prefix: str = "") -> list[Guide]:
+    """
+    Loads every guide in a directory. An extension can use this in its own
+    tests to check the guides it ships.
+
+    Args:
+
+        directory (Traversable) : The directory holding the guide files.
+
+        prefix (str, optional) : Text placed before each file stem to name
+            the guide, such as 'remote/' for the guides of an extension.
+
+    Returns:
+
+        list : The guides, sorted by order and then name.
+
+    Raises:
+
+        ValueError : If a guide cannot be decoded or parsed.
+
+    """
+    return _ordered(_read(path, prefix) for path in _files(directory))
+
+
+def _plugin_guides(plugin: Plugin) -> list[Guide]:
+    """
+    Loads the guides shipped by an extension, skipping any guide that cannot
+    be read or parsed.
+
+    Args:
+
+        plugin (Plugin) : The extension.
+
+    Returns:
+
+        list : The guides, named with the extension name as a prefix and
+            sorted by order and then name.
+
+    """
+    directory = plugin.guides
+    guides: list[Guide] = []
+    for path in [] if directory is None else _files(directory):
+        try:
+            guides.append(_read(path, f"{plugin.name}/"))
+        except (ValueError, OSError):
+            continue
+    return _ordered(guides)
+
+
+def list_guides(plugins: Sequence[Plugin] | None = None) -> list[Guide]:
+    """
+    Loads all available guides.
+
+    Args:
+
+        plugins (Sequence | None, optional) : The extensions to include the
+            guides of. Defaults to those installed in this environment.
+
+    Returns:
+
+        list : The guides of lightworks, sorted by order and then name,
+            followed by those of each extension in order of extension name.
+
+    """
+    if plugins is None:
+        plugins = _plugins.get_discovery().plugins
+    guides = load_guides(resources.files("lightworks.mcp") / "guides")
+    for plugin in sorted(plugins, key=lambda p: p.name):
+        guides += _plugin_guides(plugin)
+    return guides
 
 
 def _normalise(name: str) -> str:
@@ -128,14 +243,21 @@ def _normalise(name: str) -> str:
     return _SEPARATORS.sub("-", key)
 
 
-def get_guide(name: str) -> Guide | None:
+def get_guide(
+    name: str, plugins: Sequence[Plugin] | None = None
+) -> Guide | None:
     """
     Finds a guide by name or title, ignoring case, surrounding whitespace, a
-    trailing .md and the choice of spaces, underscores or hyphens.
+    trailing .md and the choice of spaces, underscores or hyphens. The guide
+    of an extension is only found with the extension prefix, before either
+    its name or its title, so it never takes the place of a lightworks guide.
 
     Args:
 
         name (str) : The name or title of the guide.
+
+        plugins (Sequence | None, optional) : The extensions to include the
+            guides of. Defaults to those installed in this environment.
 
     Returns:
 
@@ -143,8 +265,10 @@ def get_guide(name: str) -> Guide | None:
 
     """
     key = _normalise(name)
-    for guide in list_guides():
-        if key in {guide.name, _normalise(guide.title)}:
+    for guide in list_guides(plugins):
+        guide_name = _normalise(guide.name)
+        prefix = guide_name[: guide_name.rfind("/") + 1]
+        if key in {guide_name, f"{prefix}{_normalise(guide.title)}"}:
             return guide
     return None
 
