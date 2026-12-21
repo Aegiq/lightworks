@@ -18,7 +18,7 @@ extensions it documents.
 """
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib import resources
 from importlib.resources.abc import Traversable
@@ -102,58 +102,9 @@ def _parse(name: str, text: str) -> Guide:
     )
 
 
-def _files(directory: Traversable) -> list[Traversable]:
-    """
-    Finds the guide files in a directory.
-
-    Args:
-
-        directory (Traversable) : The directory.
-
-    Returns:
-
-        list : The Markdown files directly inside the directory.
-
-    """
-    return [path for path in directory.iterdir() if path.name.endswith(".md")]
-
-
-def _read(path: Traversable, prefix: str) -> Guide:
-    """
-    Reads a guide file.
-
-    Args:
-
-        path (Traversable) : The guide file.
-
-        prefix (str) : Text placed before the file stem to name the guide.
-
-    Returns:
-
-        Guide : The parsed guide.
-
-    """
-    name = f"{prefix}{path.name.removesuffix('.md')}"
-    return _parse(name, path.read_text(encoding="utf-8"))
-
-
-def _ordered(guides: Iterable[Guide]) -> list[Guide]:
-    """
-    Sorts guides for listing.
-
-    Args:
-
-        guides (Iterable) : The guides.
-
-    Returns:
-
-        list : The guides, sorted by order and then name.
-
-    """
-    return sorted(guides, key=lambda g: (g.order, g.name))
-
-
-def load_guides(directory: Traversable, prefix: str = "") -> list[Guide]:
+def load_guides(
+    directory: Traversable, prefix: str = "", *, strict: bool = True
+) -> list[Guide]:
     """
     Loads every guide in a directory. An extension can use this in its own
     tests to check the guides it ships.
@@ -165,46 +116,37 @@ def load_guides(directory: Traversable, prefix: str = "") -> list[Guide]:
         prefix (str, optional) : Text placed before each file stem to name
             the guide, such as 'remote/' for the guides of an extension.
 
+        strict (bool, optional) : Whether a guide that cannot be read or
+            parsed raises an error, instead of being left out.
+
     Returns:
 
         list : The guides, sorted by order and then name.
 
     Raises:
 
-        ValueError : If a guide cannot be decoded or parsed.
+        ValueError : If strict and a guide cannot be decoded or parsed.
 
     """
-    return _ordered(_read(path, prefix) for path in _files(directory))
-
-
-def _plugin_guides(plugin: Plugin) -> list[Guide]:
-    """
-    Loads the guides shipped by an extension, skipping any guide that cannot
-    be read or parsed.
-
-    Args:
-
-        plugin (Plugin) : The extension.
-
-    Returns:
-
-        list : The guides, named with the extension name as a prefix and
-            sorted by order and then name.
-
-    """
-    directory = plugin.guides
     guides: list[Guide] = []
-    for path in [] if directory is None else _files(directory):
-        try:
-            guides.append(_read(path, f"{plugin.name}/"))
-        except (ValueError, OSError):
+    for path in directory.iterdir():
+        if not path.name.endswith(".md"):
             continue
-    return _ordered(guides)
+        try:
+            text = path.read_text(encoding="utf-8")
+            guides.append(
+                _parse(f"{prefix}{path.name.removesuffix('.md')}", text)
+            )
+        except (ValueError, OSError):
+            if strict:
+                raise
+    return sorted(guides, key=lambda g: (g.order, g.name))
 
 
 def list_guides(plugins: Sequence[Plugin] | None = None) -> list[Guide]:
     """
-    Loads all available guides.
+    Loads all available guides. A guide of an extension that cannot be read
+    or parsed is left out.
 
     Args:
 
@@ -214,14 +156,16 @@ def list_guides(plugins: Sequence[Plugin] | None = None) -> list[Guide]:
     Returns:
 
         list : The guides of lightworks, sorted by order and then name,
-            followed by those of each extension in order of extension name.
+            followed by those of each extension.
 
     """
     if plugins is None:
         plugins = _plugins.get_discovery().plugins
     guides = load_guides(resources.files("lightworks.mcp") / "guides")
-    for plugin in sorted(plugins, key=lambda p: p.name):
-        guides += _plugin_guides(plugin)
+    for plugin in plugins:
+        directory = plugin.guides
+        if directory is not None:
+            guides += load_guides(directory, f"{plugin.name}/", strict=False)
     return guides
 
 

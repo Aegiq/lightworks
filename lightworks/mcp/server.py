@@ -34,7 +34,9 @@ INSTRUCTIONS = (
     "conventions and workflows, such as building circuits and running tasks. "
     "Installed extensions, such as lightworks.remote, are documented under "
     "their lightworks name and their guides are listed with a prefix, e.g. "
-    "'remote/...'."
+    "'remote/...'. Use an extension as an attribute, e.g. lw.remote.QPU, or "
+    "import from its own package, which get_version gives, as 'from "
+    "lightworks.remote import ...' does not work."
 )
 
 Query = Annotated[

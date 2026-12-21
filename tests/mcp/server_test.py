@@ -50,6 +50,7 @@ class TestServer:
         assert {t.name for t in tools} == TOOL_NAMES
         assert "list_api" in create_server().instructions
         assert "lightworks.remote" in create_server().instructions
+        assert "from lightworks.remote import" in create_server().instructions
         assert all(
             t.annotations is not None and t.annotations.read_only_hint
             for t in tools

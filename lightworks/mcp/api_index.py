@@ -512,12 +512,12 @@ class ApiIndex:
         root = ApiEntry(_ROOT, "module", lightworks, _summary(lightworks))
         self._by_id[id(lightworks)] = root
         self._add(root)
-        core: list[tuple[str, object]] = [
+        pairs: list[tuple[str, object]] = [
             (f"{_PREFIX}{n}", getattr(lightworks, n))
             for n in lightworks.__all__
             if _is_public(n)
         ]
-        core += [
+        pairs += [
             (f"{_PREFIX}{n}", obj)
             for n, obj in vars(_exceptions).items()
             if _is_public(n)
@@ -525,27 +525,35 @@ class ApiIndex:
             and issubclass(obj, Exception)
             and obj.__module__ == _exceptions.__name__
         ]
-        pairs: list[tuple[str, object]] = []
+        for plugin in self._plugins:
+            pairs.append((plugin.alias, plugin.module))
+            pairs += [
+                (f"{plugin.alias}.{n}", obj)
+                for n, obj in vars(plugin.module).items()
+                if _is_public(n)
+                and inspect.isclass(obj)
+                and issubclass(obj, Exception)
+                and _is_indexed(obj.__module__, (plugin.package,))
+            ]
+        pairs = [(n, obj) for n, obj in pairs if _allowed(obj, self._roots)]
         visited: set[int] = {id(lightworks)}
         index = 0
-        for seeds in [core, *map(self._plugin_seeds, self._plugins)]:
-            pairs += [(n, obj) for n, obj in seeds if self._allowed(obj)]
-            while index < len(pairs):
-                name, obj = pairs[index]
-                index += 1
-                if not isinstance(obj, ModuleType) or id(obj) in visited:
-                    continue
-                visited.add(id(obj))
-                children = [
-                    (f"{name}.{n}", getattr(obj, n, _MISSING))
-                    for n in getattr(obj, "__all__", [])
-                    if isinstance(n, str) and _is_public(n)
-                ]
-                pairs += [
-                    (n, c)
-                    for n, c in children
-                    if c is not _MISSING and self._allowed(c)
-                ]
+        while index < len(pairs):
+            name, obj = pairs[index]
+            index += 1
+            if not isinstance(obj, ModuleType) or id(obj) in visited:
+                continue
+            visited.add(id(obj))
+            children = [
+                (f"{name}.{n}", getattr(obj, n, _MISSING))
+                for n in getattr(obj, "__all__", [])
+                if isinstance(n, str) and _is_public(n)
+            ]
+            pairs += [
+                (n, c)
+                for n, c in children
+                if c is not _MISSING and _allowed(c, self._roots)
+            ]
 
         with_members: list[ApiEntry] = []
         for name, obj in pairs:
@@ -566,48 +574,6 @@ class ApiIndex:
         for entry in with_members:
             if entry.kind == "object":
                 self._add_attributes(entry, type(entry.obj))
-
-    def _allowed(self, obj: object) -> bool:
-        """
-        Checks whether an object listed in a public __all__ may be indexed.
-
-        Args:
-
-            obj (object) : The object.
-
-        Returns:
-
-            bool : False only for modules outside the indexed packages.
-
-        """
-        return _allowed(obj, self._roots)
-
-    @staticmethod
-    def _plugin_seeds(plugin: Plugin) -> list[tuple[str, object]]:
-        """
-        Gets the objects an extension is indexed from: its package, and the
-        public exceptions defined in the extension and bound on the package,
-        which need not be listed in its __all__.
-
-        Args:
-
-            plugin (Plugin) : The extension.
-
-        Returns:
-
-            list : Pairs of canonical name and object.
-
-        """
-        seeds: list[tuple[str, object]] = [(plugin.alias, plugin.module)]
-        seeds += [
-            (f"{plugin.alias}.{n}", obj)
-            for n, obj in vars(plugin.module).items()
-            if _is_public(n)
-            and inspect.isclass(obj)
-            and issubclass(obj, Exception)
-            and _is_indexed(obj.__module__, (plugin.package,))
-        ]
-        return seeds
 
     def _is_borrowed(self, name: str, obj: object) -> bool:
         """

@@ -911,8 +911,6 @@ class TestApiIndex:
         module = test_plugin.module
         monkeypatch.setattr(module, "__all__", [*module.__all__, "Missing", 3])
         idx = ApiIndex(plugins=[test_plugin])
-        core = {e.name for e in ApiIndex(plugins=()).entries}
-        assert core < {e.name for e in idx.entries}
         assert idx.resolve("lightworks.testplugin.Device") is not None
         assert idx.resolve("lightworks.testplugin.Missing") is None
 

@@ -165,16 +165,13 @@ def discover(entry_points: Iterable[EntryPoint] | None = None) -> Discovery:
         entry_points = metadata.entry_points(group=ENTRY_POINT_GROUP)
     found: dict[str, Plugin] = {}
     failures: list[PluginFailure] = []
-    for entry_point in entry_points:
+    for entry_point in sorted(entry_points, key=lambda e: e.name):
         result = _load(entry_point, found)
         if isinstance(result, Plugin):
             found[result.name] = result
         else:
             failures.append(PluginFailure(entry_point.name, result))
-    return Discovery(
-        tuple(sorted(found.values(), key=lambda p: p.name)),
-        tuple(sorted(failures, key=lambda f: f.name)),
-    )
+    return Discovery(tuple(found.values()), tuple(failures))
 
 
 @cache
